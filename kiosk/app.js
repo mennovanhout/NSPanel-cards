@@ -51,6 +51,7 @@ class HaSocket {
     this._id = 1;
     this._pending = new Map();     // id -> {resolve, reject}
     this._subs = new Map();        // id -> callback for event messages
+    this._kept = new Set();        // the cards' subscriptions, taken again on reconnect
     this._backoff = 1000;
     this._closed = false;
     this.connect();
@@ -95,6 +96,7 @@ class HaSocket {
     if (msg.type === 'auth_ok') {
       this._backoff = 1000;
       this._onStatus('online');
+      this._resubscribe();
       this._seed();
       return;
     }
@@ -123,22 +125,38 @@ class HaSocket {
   }
 
   /* Same shape as HA's own connection.subscribeMessage, because the weather
-     card calls exactly that. Resolves to an unsubscribe function. */
-  subscribeMessage(cb, payload) {
+     and calendar cards call exactly that. Resolves to an unsubscribe function.
+     Like HA's own, a subscription outlives the socket: after a reconnect it
+     is sent again under a new id, and the card never knows. Without that the
+     forecast froze at the first dropout (#17). `keep: false` is for _seed,
+     which subscribes afresh on every connect anyway. */
+  subscribeMessage(cb, payload, keep) {
     if (!this._ws || this._ws.readyState !== 1) {
       return Promise.reject(new Error('not connected'));
     }
-    const id = this._id++;
-    this._subs.set(id, cb);
-    this._ws.send(JSON.stringify(Object.assign({ id }, payload)));
+    const sub = { cb, payload, id: this._id++ };
+    this._subs.set(sub.id, cb);
+    this._ws.send(JSON.stringify(Object.assign({ id: sub.id }, payload)));
     return new Promise((resolve, reject) => {
-      this._pending.set(id, {
-        resolve: () => resolve(() => {
-          this._subs.delete(id);
-          this.send({ type: 'unsubscribe_events', subscription: id }).catch(() => {});
-        }),
-        reject: (e) => { this._subs.delete(id); reject(e); },
+      this._pending.set(sub.id, {
+        resolve: () => {
+          if (keep !== false) this._kept.add(sub);
+          resolve(() => {
+            this._kept.delete(sub);
+            this._subs.delete(sub.id);
+            this.send({ type: 'unsubscribe_events', subscription: sub.id }).catch(() => {});
+          });
+        },
+        reject: (e) => { this._subs.delete(sub.id); reject(e); },
       });
+    });
+  }
+
+  _resubscribe() {
+    this._kept.forEach((sub) => {
+      sub.id = this._id++;
+      this._subs.set(sub.id, sub.cb);
+      this._ws.send(JSON.stringify(Object.assign({ id: sub.id }, sub.payload)));
     });
   }
 
@@ -155,7 +173,7 @@ class HaSocket {
         const d = ev && ev.data;
         if (!d || !d.entity_id) return;
         this._onState({ [d.entity_id]: d.new_state }, false);
-      }, { type: 'subscribe_events', event_type: 'state_changed' });
+      }, { type: 'subscribe_events', event_type: 'state_changed' }, false);
     }).catch(() => { /* the socket will retry */ });
   }
 

@@ -48,7 +48,7 @@
  * move, so a swipe card wrapping these cards keeps working. See _onMove.
  */
 
-const NSPANEL_VERSION = '0.17.0';
+const NSPANEL_VERSION = '0.17.1';
 
 console.info(
   `%c NSPANEL-CARDS %c v${NSPANEL_VERSION} `,
@@ -2012,6 +2012,9 @@ const INFO_CSS = `
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .fc .dr.wet { color: #7cc4ff; }
+.fconly .row, .fconly .sub { display: none; }
+.fconly .content { justify-content: center; }
+.fconly .fc { margin-top: 10px; }
 `;
 
 /* Icons by device_class, so a sensor card with no icon still looks like the
@@ -4230,11 +4233,29 @@ function rainOf(f, unit) {
   return { text: parts.join(' \u00b7 '), wet: (prob || 0) >= 30 || (amount || 0) > 0 };
 }
 
+/* When a forecast slot is over. HA sends a forecast when the provider updates
+   it - hourly at best for most, and nothing while the house is quiet - so a
+   list taken at 06:00 still opened at 06:00 by lunchtime (#17). An hour is
+   over when the next one starts, a day at midnight, a twice-daily slot after
+   twelve hours. A slot with no datetime never is: nothing to judge it by. */
+const FORECAST_SPAN = { hourly: 3600000, twice_daily: 43200000 };
+
+function forecastEnd(f, type) {
+  const t = f && f.datetime ? Date.parse(f.datetime) : NaN;
+  if (isNaN(t)) return Infinity;
+  if (FORECAST_SPAN[type]) return t + FORECAST_SPAN[type];
+  // the next midnight; the extra hour carries it over a 25-hour DST day
+  return startOfDay(startOfDay(t) + DAY_MS + 3600000);
+}
+
 class NsPanelWeatherCard extends NsInfoCard {
   static get cardType() { return 'nspanel-weather-card'; }
   static get accent() { return '#7cc4ff'; }
   static get defaultOptions() {
-    return { show_forecast: true, forecast_type: 'daily', forecast_count: 4, show_precipitation: false };
+    return {
+      show_current: true, show_forecast: true, forecast_type: 'daily', forecast_count: 4,
+      show_precipitation: false,
+    };
   }
 
   static getStubConfig(hass) {
@@ -4246,6 +4267,8 @@ class NsPanelWeatherCard extends NsInfoCard {
 
   _teardown() {
     if (this._unsub) { this._unsub(); this._unsub = null; }
+    if (this._fcTimer) { clearTimeout(this._fcTimer); this._fcTimer = null; }
+    this._fcDue = null;
     this._wantSub = false;
     this._forecast = null;
   }
@@ -4290,7 +4313,26 @@ class NsPanelWeatherCard extends NsInfoCard {
     const s = this._stateObj;
     const list = this._forecast ||
       (s && s.attributes && s.attributes.forecast) || [];
-    return list.slice(0, clamp(this._config.forecast_count || 4, 1, 5));
+    const type = this._config.forecast_type;
+    const now = Date.now();
+    const left = list.filter((f) => forecastEnd(f, type) > now)
+      .slice(0, clamp(this._config.forecast_count || 4, 1, 5));
+    this._armForecast(left.length ? forecastEnd(left[0], type) : Infinity);
+    return left;
+  }
+
+  /* One timer, to the moment the first slot shown is over, so the strip moves
+     on by itself; it is armed again by the render that timer causes. */
+  _armForecast(due) {
+    if (due === this._fcDue) return;
+    if (this._fcTimer) { clearTimeout(this._fcTimer); this._fcTimer = null; }
+    this._fcDue = due;
+    if (!isFinite(due) || !this.isConnected) return;
+    this._fcTimer = setTimeout(() => {
+      this._fcTimer = null;
+      this._fcDue = null;
+      this._scheduleRender();
+    }, Math.min(Math.max(due - Date.now(), 0) + 1000, 2147483647));
   }
 
   _build() {
@@ -4319,6 +4361,9 @@ class NsPanelWeatherCard extends NsInfoCard {
     this._elSub = this.shadowRoot.querySelector('.sub');
     this._elBadge = this.shadowRoot.querySelector('.badge');
     this._elFc = this.shadowRoot.querySelector('.fc');
+    // no current conditions: the title and the strip, nothing from the
+    // provider to contradict a sensor of your own (#19)
+    this._card.classList.toggle('fconly', !this._config.show_current);
     this._bindMoreInfo(this._card);
   }
 
@@ -5093,6 +5138,7 @@ const EDITOR_LABELS = {
   only_problems: 'Only show what is wrong',
   columns: 'Columns',
   all_clear: 'All-clear text',
+  show_current: 'Show current weather',
   show_forecast: 'Show forecast',
   forecast_type: 'Forecast',
   forecast_count: 'Forecast entries',
@@ -5362,7 +5408,12 @@ const STATUS_SCHEMA = INFO_SCHEMA.concat([
 ]);
 
 const WEATHER_SCHEMA = INFO_SCHEMA.concat([
-  { name: 'show_forecast', selector: { boolean: {} } },
+  {
+    name: '', type: 'grid', schema: [
+      { name: 'show_current', selector: { boolean: {} } },
+      { name: 'show_forecast', selector: { boolean: {} } },
+    ],
+  },
   {
     name: '', type: 'grid', schema: [
       {
@@ -5861,9 +5912,15 @@ class NsPanelCameraCard extends NsInfoCard {
       const dpr = window.devicePixelRatio || 1;
       const w = Math.max(160, Math.round(this.clientWidth * dpr));
       const h = Math.max(120, Math.round(this.clientHeight * dpr));
-      const path = '/api/camera_proxy/' + this._config.entity + '?token=' + (a.access_token || '') +
-        '&width=' + w + '&height=' + h + '&t=' + Date.now();
-      url = this._hass && typeof this._hass.hassUrl === 'function' ? this._hass.hassUrl(path) : path;
+      // entity_picture is HA's own URL for the still, relative to the HA the
+      // page came from - camera_proxy with the camera's short-lived access
+      // token, the same URL HA's picture cards use. Taken as it is rather than
+      // put together here, so no credential is assembled into a request by
+      // this card, and it cannot point anywhere but this HA (#18).
+      const pic = String(a.entity_picture || '');
+      if (pic.indexOf('/api/camera_proxy') !== 0) { this._again(3000); return; }
+      url = pic + (pic.indexOf('?') < 0 ? '?' : '&') +
+        'width=' + w + '&height=' + h + '&t=' + Date.now();
     }
     this._waiting = true;
     if (this._img.src === url) { this._again(this._intervalMs()); return; }

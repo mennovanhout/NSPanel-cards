@@ -308,6 +308,65 @@ async function run() {
     const empty = card.shadowRoot.querySelector('.calempty');
     assert(!empty.hidden && empty.textContent.trim() === 'Keine Termine', empty.textContent);
   });
+  // Issue 17: a forecast taken hours ago still began with hours that are over.
+  const H = 3600000;
+  const hourStart = (t) => { const d = new Date(t); d.setMinutes(0, 0, 0); return d.getTime(); };
+  const slot = (t, temperature) => ({ datetime: new Date(t).toISOString(), condition: 'sunny', temperature });
+  const fcLabels = () => [...card.shadowRoot.querySelectorAll('.fc .dd')].map((e) => e.textContent);
+  const hh = (t) => String(new Date(t).getHours()).padStart(2, '0');
+  await test('weather: hours that are over are left out, and the strip moves on by itself', async () => {
+    const h0 = hourStart(Date.now());
+    STATES['weather.w'] = { entity_id: 'weather.w', state: 'sunny', attributes: { friendly_name: 'Home', temperature: 10,
+      forecast: [-2, -1, 0, 1, 2, 3].map((n) => slot(h0 + n * H, 10 + n)) } };
+    await mount('nspanel-weather-card', { entity: 'weather.w', forecast_type: 'hourly', forecast_count: 3 });
+    assert(fcLabels().join() === [hh(h0), hh(h0 + H), hh(h0 + 2 * H)].join(), fcLabels().join());
+    assert(card._fcDue === h0 + H && card._fcTimer, 'no timer to the next hour: ' + card._fcDue);
+    const real = Date.now;
+    Date.now = () => h0 + H + 1;
+    try { card._render(); } finally { Date.now = real; }
+    assert(fcLabels()[0] === hh(h0 + H), fcLabels().join());
+    fixture.replaceChildren();
+    assert(!card._fcTimer, 'the timer outlived the card');
+  });
+  await test('weather: a day is shown until midnight', async () => {
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const day = (n) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + n, 1).getTime();
+    STATES['weather.w'] = { entity_id: 'weather.w', state: 'sunny', attributes: { friendly_name: 'Home', temperature: 10,
+      forecast: [slot(day(-1), 1), slot(day(0), 2), slot(day(1), 3)] } };
+    await mount('nspanel-weather-card', { entity: 'weather.w' });
+    const temps = [...card.shadowRoot.querySelectorAll('.fc .dt')].map((e) => e.textContent);
+    assert(temps.join() === '2,3', temps.join());
+  });
+  // Issue 19: the forecast alone, so the provider's temperature does not argue with a sensor.
+  await test('weather: show_current false leaves the forecast and the title', async () => {
+    await mount('nspanel-weather-card', { entity: 'weather.w', show_current: false });
+    const root = card.shadowRoot;
+    const shown = (sel) => getComputedStyle(root.querySelector(sel)).display !== 'none';
+    assert(!shown('.row') && !shown('.sub'), 'current conditions still shown');
+    assert(shown('.name') && shown('.fc') && root.querySelectorAll('.fc .d').length === 2, 'forecast or title missing');
+    // the heights the README gives are enough
+    for (const [height, rain] of [[160, false], [180, true]]) {
+      await mount('nspanel-weather-card', { entity: 'weather.w', show_current: false, height, show_precipitation: rain });
+      const c = card.shadowRoot.querySelector('.content');
+      assert(c.scrollHeight <= c.clientHeight, `overflows at ${height}: ${c.scrollHeight} > ${c.clientHeight}`);
+    }
+    await mount('nspanel-weather-card', { entity: 'weather.w' });
+    assert(shown('.row') && shown('.sub'), 'current conditions gone by default');
+  });
+  // Issue 18: the still is HA's own entity_picture, never a URL with a token put together here.
+  await test('camera: the still is the entity_picture HA gives, at the card\'s size', async () => {
+    STATES['camera.k'] = { entity_id: 'camera.k', state: 'idle', attributes: { friendly_name: 'Door',
+      access_token: 'abc', entity_picture: '/api/camera_proxy/camera.k?token=abc' } };
+    await mount('nspanel-camera-card', { entity: 'camera.k', height: 200 });
+    card._visible = true; card._waiting = false; card._poll();
+    const src = card._img.getAttribute('src') || '';
+    assert(src.indexOf('/api/camera_proxy/camera.k?token=abc&width=') === 0 && /&height=\d+&t=\d+$/.test(src), src);
+    STATES['camera.k'] = { entity_id: 'camera.k', state: 'idle', attributes: { friendly_name: 'Door' } };
+    await mount('nspanel-camera-card', { entity: 'camera.k', height: 200 });
+    card._visible = true; card._waiting = false; card._poll();
+    assert(!card._img.getAttribute('src'), 'asked for a still without a picture: ' + card._img.getAttribute('src'));
+    fixture.replaceChildren();
+  });
   // Last: once home-assistant is defined it stays defined, and every tap goes to HA.
   await test('inside Home Assistant the action is handed to HA as hass-action', async () => {
     customElements.define('home-assistant', class extends HTMLElement {});

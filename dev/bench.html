@@ -145,6 +145,12 @@
  * to generate from the device - which is what the cards' `title` option
  * is for, and what the configs below override.
  * ------------------------------------------------------------------ */
+/* noon, n days from today, as HA sends a daily forecast slot */
+function benchDay(n) {
+  const d = new Date();
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, 12).toISOString();
+}
+
 function st(entity_id, state, attributes) {
   return { entity_id, state, attributes: attributes || {} };
 }
@@ -207,17 +213,18 @@ const hass = {
     'cover.garage': st('cover.garage', 'closed',
       { friendly_name: 'Garage Door', current_position: 0 }),
 
+    // relative to today: the card drops days that are over
     'weather.home': st('weather.home', 'partlycloudy',
       { friendly_name: 'Forecast Home', temperature: 14, temperature_unit: '°C',
         humidity: 71, wind_speed: 11, wind_speed_unit: 'km/h', precipitation_unit: 'mm',
         forecast: [
-          { datetime: '2026-03-05T12:00:00+00:00', condition: 'partlycloudy',
+          { datetime: benchDay(0), condition: 'partlycloudy',
             temperature: 14, templow: 7, precipitation: 0, precipitation_probability: 8 },
-          { datetime: '2026-03-06T12:00:00+00:00', condition: 'rainy',
+          { datetime: benchDay(1), condition: 'rainy',
             temperature: 11, templow: 6, precipitation: 2.4, precipitation_probability: 72 },
-          { datetime: '2026-03-07T12:00:00+00:00', condition: 'pouring',
+          { datetime: benchDay(2), condition: 'pouring',
             temperature: 9, templow: 5, precipitation: 11, precipitation_probability: 95 },
-          { datetime: '2026-03-08T12:00:00+00:00', condition: 'sunny',
+          { datetime: benchDay(3), condition: 'sunny',
             temperature: 13, templow: 4, precipitation: 0, precipitation_probability: 3 },
         ] }),
 

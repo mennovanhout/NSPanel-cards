@@ -126,7 +126,7 @@ That rules out `color-mix()` and CSS nesting; neither is used.
 ### Manual
 
 1. Copy `dist/nspanel-cards.js` to `/config/www/nspanel-cards.js`
-2. Settings → Dashboards → ⋮ → Resources → `/local/nspanel-cards.js?v=0.17.0`, type
+2. Settings → Dashboards → ⋮ → Resources → `/local/nspanel-cards.js?v=0.17.1`, type
    **JavaScript module**
 
 Home Assistant caches `/local/` hard. Bump the `?v=` when you update, or you will be looking at
@@ -590,6 +590,11 @@ upstream. The next picture is requested when the last one has arrived, so a slow
 the pictures down instead of piling requests up. `interval: 0.5` is livelier; a camera that
 only matters as a glance can take `5`.
 
+The picture's address is the one Home Assistant gives the camera itself (its
+`entity_picture`, the same one HA's picture cards use), relative to your Home Assistant. The
+card never puts a URL with a token in it together, so there is nothing for it to send
+anywhere else.
+
 If the card stays on "No picture", ask Home Assistant for the still yourself: open
 `http://<your-ha>:8123/api/camera_proxy/camera.doorbell` in a browser where you are logged in.
 When Home Assistant cannot produce a still for a camera, the card cannot show one, and the
@@ -884,7 +889,14 @@ show_precipitation: true
 Since Home Assistant 2024.4 a forecast is a websocket subscription rather than an attribute,
 so the card subscribes itself and drops the subscription when it leaves the DOM. On a core old
 enough not to have that command it falls back to the entity's `forecast` attribute. Set
-`show_forecast: false` for current conditions only.
+`show_forecast: false` for current conditions only, or `show_current: false` for the forecast
+alone: the title and the strip, for when a sensor of your own shows the temperature and the
+provider's number would only argue with it. About `height: 160` is enough for that (180 with
+`show_precipitation`); the native app draws it from app 0.12.1.
+
+The strip starts at the hour (or day) you are in. An hour is dropped when the next one
+begins and a day at midnight, also when Home Assistant has not sent a new forecast since -
+most providers update once an hour at best.
 
 `show_precipitation: true` puts the rain under each hour or day: the chance and the amount,
 `80% · 1.2mm`, so a drizzle and a downpour look different. The amount is there for dry hours
@@ -896,14 +908,15 @@ needs about 20 px, so give the card a little more `height` than before.
 
 | Option | Default | |
 | --- | --- | --- |
+| `show_current` | `true` | the current conditions; `false` for the forecast alone |
 | `show_forecast` | `true` | the forecast strip |
 | `forecast_type` | `daily` | or `hourly` |
 | `forecast_count` | `4` | 1-5 entries |
 | `show_precipitation` | `false` | chance and amount of rain under each entry |
 
 **Home Assistant's own weather card works on the panel too.** The native app draws
-`type: weather-forecast` as this card - `entity`, `name`, `show_forecast`, `forecast_type`
-and `forecast_slots` carry over - so a dashboard that already has one needs no rewrite there,
+`type: weather-forecast` as this card - `entity`, `name`, `show_current`, `show_forecast`,
+`forecast_type` and `forecast_slots` carry over - so a dashboard that already has one needs no rewrite there,
 and `show_precipitation: true` works on it as well.
 
 `style: pro` on this card is a full-screen weather page, drawn by the native app only. A
