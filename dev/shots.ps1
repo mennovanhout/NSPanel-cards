@@ -14,7 +14,7 @@ $base   = "http://localhost:8177/dev/bench.html"
 
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 
-foreach ($shot in @("light", "cover", "sheet", "climate", "media", "info", "scenes", "alarm", "switches", "swipe", "camera", "status", "sky")) {
+foreach ($shot in @("light", "cover", "sheet", "climate", "media", "info", "scenes", "alarm", "switches", "swipe", "camera", "status", "sky", "calendar")) {
   $file = Join-Path $out "$shot.png"
   if (Test-Path $file) { Remove-Item $file }
   $chromeArgs = @(

@@ -64,6 +64,7 @@ It starts with installing these cards.
 | `custom:nspanel-status-card` | Doors, windows, locks, leaks. Quiet when all is well; with `only_problems` the usual state of the card is empty. |
 | `custom:nspanel-weather-card` | Current conditions and a short forecast. |
 | `custom:nspanel-clock-card` | Time, date, and an optional line from any entity. For the page a panel idles on. |
+| `custom:nspanel-calendar-card` | What is coming up from one or more calendars — bin days, birthdays — with colours picked by the event's title. |
 | `custom:nspanel-probe-card` | Diagnostics. Prints viewport, devicePixelRatio, WebView version and CSS feature support, read straight off the glass. |
 
 ## Gestures
@@ -125,7 +126,7 @@ That rules out `color-mix()` and CSS nesting; neither is used.
 ### Manual
 
 1. Copy `dist/nspanel-cards.js` to `/config/www/nspanel-cards.js`
-2. Settings → Dashboards → ⋮ → Resources → `/local/nspanel-cards.js?v=0.16.0`, type
+2. Settings → Dashboards → ⋮ → Resources → `/local/nspanel-cards.js?v=0.17.0`, type
    **JavaScript module**
 
 Home Assistant caches `/local/` hard. Bump the `?v=` when you update, or you will be looking at
@@ -922,6 +923,65 @@ No entity required. If you give it one, its state — or its `message` attribute
 a calendar puts the event title in — becomes the line under the date. That is the lower card
 in the weather picture above. `show_seconds: true` re-arms the timer every second instead of
 every minute; the panel can take it, but it is one more thing running.
+
+### Calendar
+
+<table>
+<tr>
+<td valign="top">
+
+```yaml
+type: custom:nspanel-calendar-card
+height: 456
+days: 14
+max_events: 7
+entities:
+  - calendar.waste
+  - entity: calendar.family
+    color: '#60a5fa'
+colors:
+  - match: bio
+    color: '#4ade80'
+    background: '#12301c'
+  - match: wertstoff
+    color: '#facc15'
+    background: '#332b0a'
+  - match: birthday
+    color: '#f472b6'
+```
+
+</td>
+<td><img src="docs/images/calendar.png" alt="A calendar card listing the coming days: Bioabfall tomorrow in green on a dark green row, a dentist appointment at 15:30 and swimming at 18:00 with a blue stripe, Wertstoff in yellow, a birthday in pink, then Restmüll and Papier" width="300"></td>
+</tr>
+</table>
+
+The events of every calendar in `entities`, merged and in order, from today for `days` days.
+The date is written once per day — *Today*, *Tomorrow*, then the weekday and date — and an
+event that has started says when it ends. A finished event drops off on its own, and the
+list moves on at midnight; nothing is polled for that.
+
+`colors` is how a bin calendar becomes readable from across the room: the first rule whose
+`match` is found in an event's title paints it — `color` the title and the stripe beside it,
+`background` the row. Case is ignored and `match` may be a regex (`papier|karton`); one that
+is not valid regex is matched as plain text. A calendar's own `color` only paints the stripe,
+so you can still tell whose appointment it is. Tapping an event opens its calendar's more-info
+dialog.
+
+The events come from Home Assistant's calendar subscription, which pushes changes as they
+happen (Home Assistant 2026.5 and later). On an older Home Assistant the card asks the REST
+API every 15 minutes instead, and where it can do neither — the
+[kiosk page](#running-it-without-the-home-assistant-frontend) against an old Home Assistant —
+each calendar shows the one next event its state carries. Rows that do not fit the card's
+`height` are left out rather than cut in half.
+
+| Option | Default | |
+| --- | --- | --- |
+| `entities` | — | required; `calendar.x`, or `{entity, name, color}` — `name` is shown after the time |
+| `days` | `7` | how far ahead, from the start of today; 1–62 |
+| `max_events` | `5` | at most this many rows; fewer when the card is too short for them |
+| `hour_24` | `true` | `false` for 3:30pm |
+| `colors` | — | `[{match, color, background}]`, first match wins |
+| `height` | `260` | |
 
 ### Shared options
 

@@ -18,6 +18,7 @@
  *   custom:nspanel-status-card   doors/windows/locks; quiet unless something is wrong
  *   custom:nspanel-weather-card  current conditions and a short forecast
  *   custom:nspanel-clock-card    time, date, and an optional line from any entity
+ *   custom:nspanel-calendar-card what is coming up, coloured by title
  *   custom:nspanel-probe-card    diagnostics - viewport, WebView, CSS support
  *
  * Why this exists: HA's stock sliders and the usual card packs are built for
@@ -47,7 +48,7 @@
  * move, so a swipe card wrapping these cards keeps working. See _onMove.
  */
 
-const NSPANEL_VERSION = '0.16.0';
+const NSPANEL_VERSION = '0.17.0';
 
 console.info(
   `%c NSPANEL-CARDS %c v${NSPANEL_VERSION} `,
@@ -210,6 +211,10 @@ const I18N = {
     // status
     detected: 'Detected', clear: 'Clear', wet: 'Wet', dry: 'Dry', problem: 'Problem',
     allClear: 'All clear',
+    // calendar
+    calToday: 'Today', calTomorrow: 'Tomorrow', calAllDay: 'All day',
+    calUntil: (time) => `until ${time}`, calNothing: 'Nothing coming up',
+    shortDate: (day, date, month) => `${day} ${date} ${month}`,
     // buttons, switches, camera
     tapAgain: 'Tap again', run: 'Run', cameraUnavailable: 'Camera unavailable',
     // alarm
@@ -273,6 +278,9 @@ const I18N = {
     mediaStop: 'Stop',
     detected: 'Gedetecteerd', clear: 'Vrij', wet: 'Nat', dry: 'Droog', problem: 'Probleem',
     allClear: 'Alles in orde',
+    calToday: 'Vandaag', calTomorrow: 'Morgen', calAllDay: 'Hele dag',
+    calUntil: (time) => `tot ${time}`, calNothing: 'Niets gepland',
+    shortDate: (day, date, month) => `${day} ${date} ${month}`,
     tapAgain: 'Tik nogmaals', run: 'Uitvoeren', cameraUnavailable: 'Camera niet beschikbaar',
     'mode.home': 'Thuis', 'mode.away': 'Afwezig', 'mode.night': 'Nacht',
     'mode.custom_bypass': 'Overbruggen', 'mode.vacation': 'Vakantie',
@@ -332,6 +340,9 @@ const I18N = {
     mediaStop: 'Stopp',
     detected: 'Erkannt', clear: 'Frei', wet: 'Nass', dry: 'Trocken', problem: 'Problem',
     allClear: 'Alles in Ordnung',
+    calToday: 'Heute', calTomorrow: 'Morgen', calAllDay: 'Ganztägig',
+    calUntil: (time) => `bis ${time}`, calNothing: 'Keine Termine',
+    shortDate: (day, date, month) => `${day}, ${date}. ${month}`,
     tapAgain: 'Erneut tippen', run: 'Ausführen', cameraUnavailable: 'Kamera nicht verfügbar',
     'mode.home': 'Zuhause', 'mode.away': 'Abwesend', 'mode.night': 'Nacht',
     'mode.custom_bypass': 'Überbrücken', 'mode.vacation': 'Urlaub',
@@ -4485,6 +4496,399 @@ class NsPanelClockCard extends NsInfoCard {
 }
 
 /* ================================================================== *
+ * Calendar card - what is coming up
+ *
+ * The bins on Thursday, a birthday on Sunday: things a wall panel should say
+ * without being asked. A calendar entity's state only carries the next event,
+ * so the list comes from Home Assistant's calendar/event/subscribe, which
+ * pushes the whole window and pushes it again when it changes. Cores older
+ * than that command (2026.5) get the REST endpoint inside the HA frontend,
+ * polled slowly; with neither - the kiosk page against an old core - each
+ * calendar still shows the one event its state carries.
+ *
+ * The rows are rebuilt only when what they show changes, which is a few times
+ * a day. The one timer wakes at the next event's end or at midnight, whichever
+ * comes first: an event that is over drops off, and "Tomorrow" becomes
+ * "Today" when it should, without polling anything.
+ * ================================================================== */
+
+const CALENDAR_CSS = `
+.evs {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: hidden;
+  pointer-events: auto;
+}
+.ev {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 6px 12px 6px 10px;
+  border-left: 4px solid var(--ev-color, var(--ns-accent));
+  border-radius: 12px;
+  background: var(--ev-bg, rgba(255,255,255,.06));
+  cursor: pointer;
+}
+.ev .ed {
+  flex: none;
+  width: 72px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ns-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ev .eb { min-width: 0; flex: 1 1 auto; }
+.ev .es {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--ev-text, var(--ns-text));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ev .et {
+  font-size: 13px;
+  line-height: 16px;
+  color: var(--ns-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.calempty {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--ns-muted);
+}
+.calempty ha-icon { --mdc-icon-size: 40px; color: var(--ns-accent); }
+.calempty div { font-size: 17px; font-weight: 600; }
+`;
+
+const DAY_MS = 86400000;
+
+function startOfDay(t) {
+  const d = new Date(t);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+}
+
+/* A calendar date in any of the shapes HA sends: "2026-12-10" (all day, which
+   is local midnight - new Date() would read it as UTC midnight and slide it a
+   day west of Greenwich), an ISO date-time, the state attributes'
+   "2026-12-10 08:00:00", or the REST API's {date} / {dateTime}. */
+function parseCalDate(v) {
+  if (v && typeof v === 'object') v = v.dateTime || v.date;
+  if (typeof v !== 'string' || !v) return null;
+  let m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+  if (m) return { t: new Date(+m[1], +m[2] - 1, +m[3]).getTime(), day: true };
+  m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})(?::(\d{2}))?$/.exec(v);
+  if (m) {
+    return { t: new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0)).getTime(), day: false };
+  }
+  const t = Date.parse(v);
+  return isNaN(t) ? null : { t, day: false };
+}
+
+/* One event, whatever it came from; null when it cannot be placed in time. */
+function calEvent(raw, entity) {
+  if (!raw) return null;
+  const a = parseCalDate(raw.start);
+  if (!a) return null;
+  const b = parseCalDate(raw.end);
+  const allDay = raw.all_day === true || a.day;
+  // a missing end is a moment, or a day for an all-day event
+  const end = b ? b.t : a.t + (allDay ? DAY_MS : 0);
+  return { summary: String(raw.summary || raw.message || ''), start: a.t, end, allDay, entity };
+}
+
+class NsPanelCalendarCard extends NsInfoCard {
+  static get cardType() { return 'nspanel-calendar-card'; }
+  static get requiresEntity() { return false; }
+  static get extraCss() { return CALENDAR_CSS; }
+  static get accent() { return '#a78bfa'; }
+  static get defaultOptions() {
+    return { entities: [], days: 7, max_events: 5, hour_24: true, colors: null, height: 260 };
+  }
+
+  static getStubConfig(hass) {
+    const found = hass && hass.states
+      ? Object.keys(hass.states).filter((e) => e.indexOf('calendar.') === 0).slice(0, 2)
+      : [];
+    return { entities: found.length ? found : ['calendar.example'] };
+  }
+
+  constructor() {
+    super();
+    this._events = {};      // entity -> [event], or absent until it has answered
+    this._unsubs = [];
+    this._timers = [];
+    this._gen = 0;          // bumped on every teardown, so a late answer is dropped
+    this._subbed = false;
+    this._tick = null;
+  }
+
+  setConfig(config) {
+    super.setConfig(config);
+    if (!this._items.length) {
+      throw new Error(`${this.constructor.cardType}: "entities" needs at least one calendar`);
+    }
+    this._rules = this._compileRules();
+    this._subscribe();
+  }
+
+  /* Each item is "calendar.x" or {entity, name, color}. */
+  get _items() {
+    const list = Array.isArray(this._config.entities) ? this._config.entities : [];
+    return list
+      .map((it) => (typeof it === 'string' ? { entity: it } : it))
+      .filter((it) => it && it.entity);
+  }
+
+  _entityIds() { return this._items.map((i) => i.entity); }
+
+  get _days() { return clamp(Math.round(this._config.days) || 7, 1, 62); }
+
+  /* colors: [{match, color, background}]. The first whose match finds the
+     title wins - "Bio" before "Rest" reads the way a person would sort it.
+     The match is a case-insensitive regex; one that does not compile is taken
+     as plain text, so "Papier (blau)" still works without escaping. */
+  _compileRules() {
+    const list = Array.isArray(this._config.colors) ? this._config.colors : [];
+    return list.filter((r) => r && r.match != null && r.match !== '').map((r) => {
+      let re;
+      try { re = new RegExp(String(r.match), 'i'); } catch (e) {
+        re = new RegExp(String(r.match).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+      }
+      return { re, color: r.color || r.colour || null, background: r.background || null };
+    });
+  }
+
+  _ruleFor(summary) {
+    for (let i = 0; i < this._rules.length; i++) {
+      if (this._rules[i].re.test(summary)) return this._rules[i];
+    }
+    return null;
+  }
+
+  connectedCallback() {
+    super.connectedCallback();
+    this._subscribe();
+  }
+
+  _afterHass() { this._subscribe(); }
+
+  _teardown() {
+    this._gen++;
+    this._subbed = false;
+    this._unsubs.forEach((u) => { try { u(); } catch (e) { /* already gone */ } });
+    this._unsubs = [];
+    this._timers.forEach((t) => clearTimeout(t));
+    this._timers = [];
+    if (this._tick) { clearTimeout(this._tick); this._tick = null; }
+  }
+
+  /* The window is today's midnight to `days` later, fixed at subscribe time;
+     the timer re-subscribes when the day turns over. Events already fetched
+     stay on screen until the new answer replaces them, so nothing flickers. */
+  _subscribe() {
+    if (this._subbed || !this.isConnected || !this._config || !this._hass) return;
+    this._subbed = true;
+    const gen = this._gen;
+    const from = startOfDay(Date.now());
+    const to = from + this._days * DAY_MS;
+    this._windowDay = from;
+    const conn = this._hass.connection;
+    this._items.forEach((item) => {
+      const id = item.entity;
+      const take = (list) => {
+        if (gen !== this._gen) return;
+        this._events[id] = (Array.isArray(list) ? list : [])
+          .map((raw) => calEvent(raw, id)).filter(Boolean);
+        this._scheduleRender();
+      };
+      if (conn && conn.subscribeMessage) {
+        conn.subscribeMessage((msg) => take(msg && msg.events), {
+          type: 'calendar/event/subscribe',
+          entity_id: id,
+          start: new Date(from).toISOString(),
+          end: new Date(to).toISOString(),
+        }).then((unsub) => {
+          if (gen !== this._gen) unsub(); else this._unsubs.push(unsub);
+        }).catch(() => this._fetch(id, from, to, gen, take));
+      } else {
+        this._fetch(id, from, to, gen, take);
+      }
+    });
+  }
+
+  /* An older core: the REST endpoint the HA calendar panel itself uses, every
+     fifteen minutes. Without callApi (the kiosk page) there is nothing to ask,
+     and the entity's own next event stands in. */
+  _fetch(id, from, to, gen, take) {
+    if (gen !== this._gen || !this._hass || typeof this._hass.callApi !== 'function') return;
+    const q = `?start=${encodeURIComponent(new Date(from).toISOString())}` +
+      `&end=${encodeURIComponent(new Date(to).toISOString())}`;
+    this._hass.callApi('GET', `calendars/${id}${q}`).then(take).catch(() => {});
+    this._timers.push(setTimeout(() => this._fetch(id, from, to, gen, take), 15 * 60000));
+  }
+
+  /* Until a calendar has answered - or when it never can - its state's own
+     next event: message, start_time, end_time, all_day. */
+  _fromState(id) {
+    const s = this._state(id);
+    const a = s && s.attributes;
+    if (!a || !a.message || !a.start_time) return [];
+    const e = calEvent({ summary: a.message, start: a.start_time, end: a.end_time,
+      all_day: a.all_day }, id);
+    return e ? [e] : [];
+  }
+
+  _time(t) {
+    const d = new Date(t);
+    let h = d.getHours();
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    if (this._config.hour_24) return `${String(h).padStart(2, '0')}:${mm}`;
+    const suffix = h < 12 ? 'am' : 'pm';
+    h = h % 12 || 12;
+    return `${h}:${mm}${suffix}`;
+  }
+
+  _dayLabel(t, today) {
+    const day = startOfDay(Math.max(t, today));
+    if (day === today) return this._t('calToday');
+    if (day === startOfDay(today + DAY_MS + 3600000)) return this._t('calTomorrow');
+    const d = new Date(day);
+    return this._t('shortDate', this._t('daysShort')[d.getDay()], d.getDate(),
+      this._t('months')[d.getMonth()].slice(0, 3));
+  }
+
+  _build() {
+    if (this._built || !this._config) return;
+    this._built = true;
+    this.shadowRoot.innerHTML = `
+      ${this._shell()}
+        <div class="content" style="justify-content:flex-start">
+          <div class="evs"></div>
+          <div class="calempty" hidden>
+            <ha-icon icon="mdi:calendar-check"></ha-icon>
+            <div></div>
+          </div>
+        </div>
+      </div>
+    `;
+    this._card = this.shadowRoot.querySelector('.card');
+    this._list = this.shadowRoot.querySelector('.evs');
+    this._empty = this.shadowRoot.querySelector('.calempty');
+    this._emptyText = this._empty.querySelector('div');
+    this._shown = null;
+  }
+
+  _upcoming(now) {
+    const end = this._windowDay ? this._windowDay + this._days * DAY_MS
+      : startOfDay(now) + this._days * DAY_MS;
+    const all = [];
+    this._items.forEach((item) => {
+      const list = this._events[item.entity] || this._fromState(item.entity);
+      list.forEach((e) => {
+        if (e.end > now && e.start < end) all.push(Object.assign({ item }, e));
+      });
+    });
+    all.sort((x, y) => (x.start - y.start) || x.summary.localeCompare(y.summary));
+    return all.slice(0, clamp(Math.round(this._config.max_events) || 5, 1, 20));
+  }
+
+  _render() {
+    if (!this._list) return;
+    const now = Date.now();
+    const today = startOfDay(now);
+    // a new day moves the window: subscribe again for it
+    if (this._subbed && this._windowDay && today !== this._windowDay) {
+      this._teardown();
+      this._subscribe();
+    }
+    const list = this._upcoming(now);
+    this._arm(list, now, today);
+
+    const stamp = this._lang + today + JSON.stringify(list.map((e) =>
+      [e.entity, e.summary, e.start, e.end, e.allDay, e.start <= now]));
+    if (stamp === this._shown) return;
+    this._shown = stamp;
+
+    setText(this._emptyText, this._t('calNothing'));
+    this._empty.hidden = list.length > 0;
+    this._list.hidden = list.length === 0;
+    this._list.replaceChildren();
+    let lastLabel = null;
+    list.forEach((e) => {
+      const row = document.createElement('div');
+      row.className = 'ev';
+      const rule = this._ruleFor(e.summary);
+      const stripe = (rule && rule.color) || e.item.color;
+      if (stripe) row.style.setProperty('--ev-color', cssColor(stripe));
+      if (rule && rule.color) row.style.setProperty('--ev-text', cssColor(rule.color));
+      if (rule && rule.background) row.style.setProperty('--ev-bg', cssColor(rule.background));
+
+      // the date once per day; the rows under it leave the column empty
+      const label = this._dayLabel(e.start, today);
+      const ed = document.createElement('div');
+      ed.className = 'ed';
+      ed.textContent = label === lastLabel ? '' : label;
+      lastLabel = label;
+
+      const body = document.createElement('div');
+      body.className = 'eb';
+      const title = document.createElement('div');
+      title.className = 'es';
+      title.textContent = e.summary;      // the user's text: never innerHTML
+      const when = document.createElement('div');
+      when.className = 'et';
+      const name = e.item.name ? ` · ${e.item.name}` : '';
+      when.textContent = (e.allDay ? this._t('calAllDay')
+        : (e.start <= now ? this._t('calUntil', this._time(e.end)) : this._time(e.start))) + name;
+      body.append(title, when);
+      row.append(ed, body);
+      row.addEventListener('click', () => this._tap(e.entity));
+      this._list.appendChild(row);
+    });
+
+    // Rows that would be cut in half are hidden instead. One layout read per
+    // change of list, not per frame; skipped while the card has no size yet.
+    const room = this._list.clientHeight;
+    if (room > 0) {
+      Array.prototype.forEach.call(this._list.children, (row) => {
+        row.hidden = row.offsetTop + row.offsetHeight > room;
+      });
+    }
+  }
+
+  /* One timer: the next moment the list would read differently - an event
+     ending, or midnight. Starts only matter once they are past "now", which
+     the end of the previous thing or midnight already covers; a timed event
+     starting turns its time into "until", so that counts as well. */
+  _arm(list, now, today) {
+    if (this._tick) { clearTimeout(this._tick); this._tick = null; }
+    if (!this.isConnected) return;
+    let next = startOfDay(today + DAY_MS + 3600000);
+    list.forEach((e) => {
+      if (e.end > now && e.end < next) next = e.end;
+      if (!e.allDay && e.start > now && e.start < next) next = e.start;
+    });
+    this._tick = setTimeout(() => { this._tick = null; this._scheduleRender(); },
+      Math.max(1000, next - now + 500));
+  }
+}
+
+/* ================================================================== *
  * Probe - what is this panel actually running?
  *
  * Drop it on a dashboard once, read the numbers off the glass, delete it.
@@ -4702,6 +5106,11 @@ const EDITOR_LABELS = {
   feedback_ms: 'Hold the tick for (ms)',
   modes: 'Arm buttons',
   sounds: 'Sounds on the panel app',
+  background: 'Background (hex)',
+  days: 'Days ahead',
+  max_events: 'Most events shown',
+  colors: 'Colours by title',
+  match: 'Title matches (text or regex)',
 };
 
 /* A list of objects, drawn by HA's object selector: one row per item with
@@ -4967,6 +5376,30 @@ const WEATHER_SCHEMA = INFO_SCHEMA.concat([
     ],
   },
   { name: 'show_precipitation', selector: { boolean: {} } },
+]);
+
+const CALENDAR_SCHEMA = INFO_SCHEMA.concat([
+  {
+    name: 'entities', selector: listOf({
+      entity: { required: true, selector: { entity: { domain: 'calendar' } } },
+      name: { selector: { text: {} } },
+      color: { selector: { text: {} } },
+    }, 'name', 'entity'),
+  },
+  {
+    name: '', type: 'grid', schema: [
+      { name: 'days', selector: { number: { min: 1, max: 62, step: 1, mode: 'box' } } },
+      { name: 'max_events', selector: { number: { min: 1, max: 20, step: 1, mode: 'box' } } },
+    ],
+  },
+  { name: 'hour_24', selector: { boolean: {} } },
+  {
+    name: 'colors', selector: listOf({
+      match: { required: true, selector: { text: {} } },
+      color: { selector: { text: {} } },
+      background: { selector: { text: {} } },
+    }, 'match', 'color'),
+  },
 ]);
 
 const CLOCK_SCHEMA = [
@@ -5269,6 +5702,17 @@ class NsPanelWeatherCardEditor extends NsBaseCardEditor {
   static get note() {
     return 'The forecast comes from Home Assistant on its own subscription; ' +
       'turn it off above if the entity has none.';
+  }
+}
+
+class NsPanelCalendarCardEditor extends NsBaseCardEditor {
+  static get cardType() { return 'nspanel-calendar-card'; }
+  static get hasEntityRow() { return false; }
+  static get rows() { return CALENDAR_SCHEMA; }
+  static get note() {
+    return 'Colours: the first rule whose text is found in an event’s title wins ' +
+      '(case is ignored, and a regex works too). Its colour paints the title and ' +
+      'the stripe; a calendar’s own colour only paints the stripe.';
   }
 }
 
@@ -5645,6 +6089,7 @@ customElements.define('nspanel-sensors-card', NsPanelSensorsCard);
 customElements.define('nspanel-status-card', NsPanelStatusCard);
 customElements.define('nspanel-weather-card', NsPanelWeatherCard);
 customElements.define('nspanel-clock-card', NsPanelClockCard);
+customElements.define('nspanel-calendar-card', NsPanelCalendarCard);
 customElements.define('nspanel-swipe-card', NsPanelSwipeCard);
 customElements.define('nspanel-camera-card', NsPanelCameraCard);
 customElements.define('nspanel-screensaver', NsPanelScreensaverCard);
@@ -5663,6 +6108,7 @@ customElements.define('nspanel-sensors-card-editor', NsPanelSensorsCardEditor);
 customElements.define('nspanel-status-card-editor', NsPanelStatusCardEditor);
 customElements.define('nspanel-weather-card-editor', NsPanelWeatherCardEditor);
 customElements.define('nspanel-clock-card-editor', NsPanelClockCardEditor);
+customElements.define('nspanel-calendar-card-editor', NsPanelCalendarCardEditor);
 
 window.customCards = window.customCards || [];
 window.customCards.push(
@@ -5751,6 +6197,12 @@ window.customCards.push(
     preview: true,
   },
   {
+    type: 'nspanel-calendar-card',
+    name: 'NSPanel Calendar',
+    description: 'What is coming up: bin days, birthdays, appointments, coloured by title.',
+    preview: true,
+  },
+  {
     type: 'nspanel-screensaver',
     name: 'NSPanel Screensaver',
     description: 'Configures the native NSPanel app\'s screensaver. Renders nothing in a browser.',
@@ -5785,6 +6237,7 @@ window.NsPanelCards = {
   NsPanelStatusCard,
   NsPanelWeatherCard,
   NsPanelClockCard,
+  NsPanelCalendarCard,
   NsInfoCard,
   NsPanelLightCardEditor,
   NsPanelCoverCardEditor,
@@ -5800,5 +6253,6 @@ window.NsPanelCards = {
   NsPanelStatusCardEditor,
   NsPanelWeatherCardEditor,
   NsPanelClockCardEditor,
+  NsPanelCalendarCardEditor,
   NsSheet,
 };

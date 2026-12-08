@@ -162,6 +162,8 @@ async function run() {
     assert(SENSORS_SCHEMA.some((r) => r.name === 'tap_action'), 'sensors tap_action');
     assert(SENSORS_SCHEMA.find((r) => r.name === 'entities').selector.object.fields.tap_action,
       'sensors item tap_action');
+    const cal = CALENDAR_SCHEMA.find((r) => r.name === 'colors').selector.object.fields;
+    assert(cal.match && cal.color && cal.background, 'calendar colour fields');
   });
   // The recording hass for tap_action: domain, service and data, not just the service.
   const full = [];
@@ -211,6 +213,100 @@ async function run() {
     recordFull();
     card._card.click();
     assert(!full.length && !opened.length, 'none still did something');
+  });
+  // calendar: dates as local days, relative to now
+  const ymd = (n) => { const d = new Date(); d.setDate(d.getDate() + n);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const calHass = (events, opts = {}) => ({
+    states: Object.assign({}, STATES, opts.states || {}),
+    callService: () => Promise.resolve(),
+    connection: opts.noSub ? undefined : { subscribeMessage(cb, msg) {
+      calHass.asked.push(msg);
+      if (opts.refuse) return Promise.reject(new Error('unknown_command'));
+      setTimeout(() => cb({ events: events[msg.entity_id] || [] }), 5);
+      return Promise.resolve(() => { calHass.released.push(msg.entity_id); });
+    } },
+    callApi: opts.rest ? (method, path) => { calHass.rest.push(path);
+      return Promise.resolve(events[path.split('?')[0].slice('calendars/'.length)] || []); } : undefined,
+  });
+  const resetCal = () => { calHass.asked = []; calHass.released = []; calHass.rest = []; };
+  // like mount(), but the calendar's own hass is the first one it sees, as in HA
+  const calMount = async (config, hass) => {
+    fixture.replaceChildren(); opened.length = 0;
+    card = document.createElement('nspanel-calendar-card');
+    card.setConfig(config);
+    card.addEventListener('hass-more-info', (e) => opened.push(e.detail.entityId));
+    card.hass = hass;
+    fixture.append(card);
+    await wait(60);
+  };
+  const rowsOf = () => [...card.shadowRoot.querySelectorAll('.ev')].map((r) =>
+    [r.querySelector('.ed').textContent, r.querySelector('.es').textContent, r.querySelector('.et').textContent]);
+  await test('calendar: an all-day date is a local day, not UTC midnight', () => {
+    const p = parseCalDate('2026-12-10');
+    assert(p.day && new Date(p.t).getDate() === 10 && new Date(p.t).getHours() === 0, JSON.stringify(p));
+    const q = parseCalDate({ dateTime: '2026-12-10T08:30:00+01:00' });
+    assert(!q.day && q.t === Date.parse('2026-12-10T08:30:00+01:00'), 'dateTime');
+    const r = parseCalDate('2026-12-10 08:30:00');
+    assert(new Date(r.t).getHours() === 8 && new Date(r.t).getMinutes() === 30, 'state attribute form');
+  });
+  await test('calendar: merged, sorted, grouped by day, first colour rule wins', async () => {
+    resetCal();
+    const later = new Date(); later.setDate(later.getDate() + 1); later.setHours(15, 30, 0, 0);
+    await calMount({ entities: ['calendar.a', { entity: 'calendar.b', name: 'Fam' }],
+      colors: [{ match: 'bio', color: '#4ade80', background: '#12301c' }, { match: 'abfall', color: 'ff0000' },
+        { match: 'Papier (blau', color: '#00f' }] }, calHass({
+      'calendar.a': [{ summary: 'Bioabfall', start: ymd(1), end: ymd(2) },
+        { summary: 'Papier (blau)', start: ymd(3), end: ymd(4) },
+        { summary: 'Gone', start: ymd(-2), end: ymd(0) }],
+      'calendar.b': [{ summary: 'Dentist', start: later.toISOString(), end: new Date(+later + 3600000).toISOString() }],
+    }));
+    const rows = rowsOf();
+    assert(calHass.asked.length === 2 && calHass.asked[0].type === 'calendar/event/subscribe', JSON.stringify(calHass.asked));
+    assert(rows.length === 3, JSON.stringify(rows));
+    assert(rows[0][0] === 'Tomorrow' && rows[0][1] === 'Bioabfall' && rows[0][2] === 'All day', JSON.stringify(rows[0]));
+    assert(rows[1][0] === '' && rows[1][1] === 'Dentist' && rows[1][2] === '15:30 · Fam', JSON.stringify(rows[1]));
+    assert(rows[2][1] === 'Papier (blau)', 'a bad regex is plain text');
+    const first = card.shadowRoot.querySelector('.ev');
+    assert(first.style.getPropertyValue('--ev-text') === '#4ade80', first.style.getPropertyValue('--ev-text'));
+    assert(first.style.getPropertyValue('--ev-bg') === '#12301c', 'background');
+    assert(card.shadowRoot.querySelectorAll('.ev')[2].style.getPropertyValue('--ev-text') === '#00f', 'third rule');
+    card.shadowRoot.querySelector('.ev').click();
+    assert(opened.join() === 'calendar.a', 'tap opens the calendar');
+    fixture.replaceChildren();
+    assert(calHass.released.length === 2, 'leaving the page released the subscriptions');
+  });
+  await test('calendar: an ongoing event says until; summaries are text, never markup', async () => {
+    resetCal();
+    const now = Date.now();
+    await calMount({ entities: ['calendar.a'], hour_24: false }, calHass({ 'calendar.a': [{ summary: '<b>x</b>',
+      start: new Date(now - 3600000).toISOString(), end: new Date(now + 3600000).toISOString() }] }));
+    const row = rowsOf()[0];
+    const end = new Date(now + 3600000);
+    const h = end.getHours() % 12 || 12;
+    assert(row[0] === 'Today' && row[1] === '<b>x</b>', JSON.stringify(row));
+    assert(row[2] === `until ${h}:${String(end.getMinutes()).padStart(2, '0')}${end.getHours() < 12 ? 'am' : 'pm'}`, row[2]);
+    assert(!card.shadowRoot.querySelector('.es b'), 'markup was parsed');
+  });
+  await test('calendar: an old core falls back to REST, no API at all to the state', async () => {
+    resetCal();
+    await calMount({ entities: ['calendar.a'] }, calHass({ 'calendar.a': [{ summary: 'Via REST', start: { date: ymd(2) }, end: { date: ymd(3) } }] },
+      { refuse: true, rest: true }));
+    assert(calHass.rest.length === 1 && calHass.rest[0].indexOf('calendars/calendar.a?start=') === 0, calHass.rest.join());
+    assert(rowsOf()[0][1] === 'Via REST', JSON.stringify(rowsOf()));
+    resetCal();
+    await calMount({ entities: ['calendar.a'] }, calHass({}, { noSub: true, states: { 'calendar.a': { entity_id: 'calendar.a', state: 'off',
+      attributes: { message: 'From state', start_time: ymd(1) + ' 07:30:00', end_time: ymd(1) + ' 08:00:00', all_day: false } } } }));
+    const r = rowsOf();
+    assert(r.length === 1 && r[0][1] === 'From state' && r[0][2] === '07:30', JSON.stringify(r));
+  });
+  await test('calendar: nothing coming up says so, in the user\'s language', async () => {
+    resetCal();
+    const h = calHass({ 'calendar.a': [] });
+    h.language = 'de';
+    await calMount({ entities: ['calendar.a'] }, h);
+    const empty = card.shadowRoot.querySelector('.calempty');
+    assert(!empty.hidden && empty.textContent.trim() === 'Keine Termine', empty.textContent);
   });
   // Last: once home-assistant is defined it stays defined, and every tap goes to HA.
   await test('inside Home Assistant the action is handed to HA as hass-action', async () => {

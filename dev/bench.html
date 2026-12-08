@@ -121,6 +121,10 @@
     <div class="panel" id="p-sky"><div class="stack" id="s-sky"></div></div>
     <div class="cap">Weather & clock</div>
   </div>
+  <div>
+    <div class="panel" id="p-calendar"><div class="stack" id="s-calendar"></div></div>
+    <div class="cap">Calendar</div>
+  </div>
 </div>
 
 <!-- the shipped bundle, loaded exactly as HA loads it -->
@@ -253,11 +257,53 @@ const hass = {
 
     'calendar.family': st('calendar.family', 'on',
       { friendly_name: 'Family', message: 'Bin day · 07:30' }),
+    'calendar.waste': st('calendar.waste', 'off', { friendly_name: 'Abfallkalender' }),
+  },
+  /* Only the calendar's subscription is answered. Everything else - the
+     weather forecast above all - is refused the way an older core refuses
+     it, so the weather card still exercises its attribute fallback. */
+  connection: {
+    subscribeMessage(cb, msg) {
+      if (msg.type !== 'calendar/event/subscribe') {
+        return Promise.reject(new Error('unknown_command'));
+      }
+      setTimeout(() => cb({ events: BENCH_EVENTS[msg.entity_id] || [] }), 20);
+      return Promise.resolve(() => {});
+    },
   },
   callService(domain, service, data) {
     console.log('callService', domain + '.' + service, data);
   },
 };
+
+/* Events relative to today, so the bench always has something coming up. */
+const BENCH_EVENTS = (() => {
+  const day = (n) => {
+    const d = new Date();
+    d.setDate(d.getDate() + n);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-` +
+      String(d.getDate()).padStart(2, '0');
+  };
+  const at = (n, h, m) => {
+    const d = new Date();
+    d.setDate(d.getDate() + n);
+    d.setHours(h, m, 0, 0);
+    return d.toISOString();
+  };
+  return {
+    'calendar.waste': [
+      { summary: 'Bioabfall', start: day(1), end: day(2) },
+      { summary: 'Wertstoff', start: day(3), end: day(4) },
+      { summary: 'Restmüll', start: day(5), end: day(6) },
+      { summary: 'Papier', start: day(8), end: day(9) },
+    ],
+    'calendar.family': [
+      { summary: 'Dentist', start: at(1, 15, 30), end: at(1, 16, 15) },
+      { summary: 'Swimming lessons', start: at(1, 18, 0), end: at(1, 19, 0) },
+      { summary: "Grandma's birthday", start: day(4), end: day(5) },
+    ],
+  };
+})();
 
 function card(type, config, mount) {
   const el = document.createElement(type);
@@ -445,6 +491,16 @@ card('nspanel-weather-card', {
 card('nspanel-clock-card', {
   height: 156, show_date: true, entity: 'calendar.family',
 }, document.getElementById('s-sky'));
+
+card('nspanel-calendar-card', {
+  height: 456, max_events: 7, days: 14,
+  entities: ['calendar.waste', { entity: 'calendar.family', color: '#60a5fa' }],
+  colors: [
+    { match: 'bio', color: '#4ade80', background: '#12301c' },
+    { match: 'wertstoff', color: '#facc15', background: '#332b0a' },
+    { match: 'birthday', color: '#f472b6' },
+  ],
+}, document.getElementById('s-calendar'));
 
 /* Keep the sheet inside the simulated panel instead of over the whole page. */
 window.NsPanelCards.sheetHost = document.getElementById('p-sheet');
