@@ -4934,6 +4934,249 @@ class NsPanelCalendarCard extends NsInfoCard {
 }
 
 /* ================================================================== *
+ * Markdown card - text you write yourself, with templates in it
+ *
+ * Home Assistant renders the Jinja (render_template is a subscription: it
+ * sends the text again whenever an entity the template reads changes), so
+ * the panel never evaluates a template itself. Markdown is the subset a
+ * panel tile can hold - headings, lists, rules, paragraphs and the four
+ * inline marks - and is built as DOM nodes with textContent, never
+ * innerHTML: the text comes from a template, and a template can say
+ * anything. The same subset is parsed by the app (lib/util/markdown.dart).
+ * ================================================================== */
+
+const MD_HEADING = /^(#{1,3})\s+(.*?)\s*#*\s*$/;
+const MD_BULLET = /^\s*[-*+]\s+(.*)$/;
+const MD_ORDERED = /^\s*(\d+)[.)]\s+(.*)$/;
+const MD_RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
+/* A mark opens before a non-space and closes after one, as in CommonMark, so
+   `5 * 3 * 2` stays arithmetic. An underscore inside a word is never a mark -
+   `sensor_living_room` and `not_home` are what templates print all day - while
+   an asterisk inside a word still is, as in HA's own markdown card. The app's
+   lib/util/markdown.dart carries the same expression.
+   Groups: 1-2 bold (`**`, `__`), 3 strike, 4 code, 5-6 italic (`*`, `_`). */
+const MD_INLINE = new RegExp(
+  '\\*\\*(?=\\S)(.+?)(?<=\\S)\\*\\*' +
+  '|(?<![\\p{L}\\p{N}_])__(?=\\S)(.+?)(?<=\\S)__(?![\\p{L}\\p{N}_])' +
+  '|~~(.+?)~~' +
+  '|`([^`]+)`' +
+  '|\\*(?=\\S)(.+?)(?<=\\S)\\*' +
+  '|(?<![\\p{L}\\p{N}_])_(?=\\S)(.+?)(?<=\\S)_(?![\\p{L}\\p{N}_])',
+  'gu'
+);
+
+function parseMarkdown(source) {
+  const out = [];
+  let para = [];
+  const flush = () => {
+    if (para.length) out.push({ kind: 'p', text: para.join('\n') });
+    para = [];
+  };
+  String(source || '').replace(/\r\n/g, '\n').split('\n').forEach((raw) => {
+    const line = raw.replace(/\s+$/, '');
+    if (!line.trim()) { flush(); return; }
+    // a rule before a bullet: `---` would otherwise read as an item
+    if (MD_RULE.test(line)) { flush(); out.push({ kind: 'hr' }); return; }
+    let m = MD_HEADING.exec(line);
+    if (m) { flush(); out.push({ kind: 'h', level: m[1].length, text: m[2] }); return; }
+    m = MD_BULLET.exec(line);
+    if (m) { flush(); out.push({ kind: 'li', marker: '•', text: m[1] }); return; }
+    m = MD_ORDERED.exec(line);
+    if (m) { flush(); out.push({ kind: 'li', marker: m[1] + '.', text: m[2] }); return; }
+    para.push(line.trim());
+  });
+  flush();
+  return out;
+}
+
+/* Inline marks into `parent`, as nodes. A newline is a <br>, as in HA. */
+function appendInline(parent, text) {
+  let at = 0;
+  let m;
+  const plain = (t) => {
+    t.split('\n').forEach((part, i) => {
+      if (i > 0) parent.appendChild(document.createElement('br'));
+      if (part) parent.appendChild(document.createTextNode(part));
+    });
+  };
+  const re = new RegExp(MD_INLINE.source, 'gu');   // a fresh lastIndex per call
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > at) plain(text.slice(at, m.index));
+    let el;
+    const bold = m[1] !== undefined ? m[1] : m[2];
+    const italic = m[5] !== undefined ? m[5] : m[6];
+    if (bold !== undefined) { el = document.createElement('strong'); appendInline(el, bold); }
+    else if (m[3] !== undefined) { el = document.createElement('s'); el.textContent = m[3]; }
+    else if (m[4] !== undefined) { el = document.createElement('code'); el.textContent = m[4]; }
+    else { el = document.createElement('em'); appendInline(el, italic); }
+    parent.appendChild(el);
+    at = re.lastIndex;
+  }
+  if (at < text.length) plain(text.slice(at));
+}
+
+class NsPanelMarkdownCard extends NsInfoCard {
+  static get cardType() { return 'nspanel-markdown-card'; }
+  static get requiresEntity() { return false; }
+  static get accent() { return '#f2f4f7'; }
+  static get defaultOptions() {
+    return { content: '', align: 'start', transparent: false, more_info: false };
+  }
+
+  static getStubConfig() {
+    return {
+      height: 200,
+      content: "## Hallway\nThe sun is **{{ states('sun.sun') | replace('_', ' ') }}**.",
+    };
+  }
+
+  static get extraCss() {
+    return `
+.card.md-card.transparent { background: transparent; }
+.md-card .content { justify-content: flex-start; gap: 12px; }
+.md-card.transparent .content { padding: 2px 4px; }
+.md-card.center .content { justify-content: center; }
+.md-head { display: flex; align-items: center; gap: 14px; flex: none; }
+.md-head .md-title { font-size: 22px; font-weight: 600; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.md { flex: 0 1 auto; min-height: 0; overflow: hidden; font-size: 18px; line-height: 1.35;
+  font-weight: 500; }
+.md-card.center .md { text-align: center; }
+.md > * + * { margin-top: 10px; }
+.md > .li + .li { margin-top: 4px; }
+.md .h { color: var(--ns-accent); font-weight: 700; line-height: 1.15; letter-spacing: -0.01em; }
+.md .h1 { font-size: 34px; }
+.md .h2 { font-size: 26px; }
+.md .h3 { font-size: 21px; }
+.md .li { display: flex; gap: 6px; }
+.md-card.center .md .li { justify-content: center; }
+.md .mk { color: var(--ns-accent); flex: none; min-width: 14px; }
+.md hr { border: 0; height: 1px; background: rgba(255,255,255,.18); margin: 10px 0 0; }
+.md code { font-family: monospace; background: rgba(255,255,255,.10); border-radius: 4px;
+  padding: 0 4px; }
+.md .err { color: var(--ns-danger, #f87171); font-size: 14px; }
+`;
+  }
+
+  get _isTemplate() {
+    const c = String(this._config.content || '');
+    return c.indexOf('{{') !== -1 || c.indexOf('{%') !== -1;
+  }
+
+  _entityIds() { return []; }
+
+  _teardown() {
+    if (this._unsub) { this._unsub(); this._unsub = null; }
+    this._wantSub = false;
+    this._rendered = null;
+    this._error = null;
+    this._shown = null;
+  }
+
+  _afterHass() { this._subscribe(); }
+
+  connectedCallback() {
+    super.connectedCallback();
+    this._subscribe();
+  }
+
+  _subscribe() {
+    const conn = this._hass && this._hass.connection;
+    if (!conn || !this._config || !this._isTemplate || !this.isConnected) return;
+    if (this._unsub || this._wantSub) return;            // already on, or in flight
+    this._wantSub = true;
+    conn.subscribeMessage(
+      (msg) => {
+        if (msg && msg.result !== undefined) { this._rendered = String(msg.result); this._error = null; }
+        else if (msg && msg.error) this._error = String(msg.error);
+        this._scheduleRender();
+      },
+      { type: 'render_template', template: this._config.content, strict: false, report_errors: true }
+    ).then((unsub) => {
+      // the card can leave the DOM while the subscribe is still in flight
+      if (!this._wantSub) { unsub(); return; }
+      this._unsub = unsub;
+    }).catch((e) => {
+      this._wantSub = false;
+      this._error = (e && e.message) || 'template refused';
+      this._scheduleRender();
+    });
+  }
+
+  _build() {
+    if (this._built || !this._config) return;
+    this._built = true;
+    const cfg = this._config;
+    const cls = ['md-card', cfg.transparent ? 'transparent' : '', cfg.align === 'center' ? 'center' : '']
+      .join(' ');
+    this.shadowRoot.innerHTML = `
+      ${this._shell(cls)}
+        <div class="content">
+          <div class="md-head" hidden>
+            <div class="icon" hidden><ha-icon></ha-icon></div>
+            <div class="md-title"></div>
+          </div>
+          <div class="md"></div>
+        </div>
+      </div>
+    `;
+    this._elMd = this.shadowRoot.querySelector('.md');
+    const head = this.shadowRoot.querySelector('.md-head');
+    const title = cfg.title || cfg.name;
+    head.hidden = !title && !cfg.icon;
+    const icon = this.shadowRoot.querySelector('.md-head .icon');
+    icon.hidden = !cfg.icon;
+    if (cfg.icon) icon.querySelector('ha-icon').setAttribute('icon', cfg.icon);
+    this.shadowRoot.querySelector('.md-title').textContent = title || '';
+    this._shown = null;
+    this._scheduleRender();
+  }
+
+  _render() {
+    if (!this._elMd) return;
+    let text;
+    let error = null;
+    if (!this._isTemplate) text = this._config.content || '';
+    else if (this._rendered !== null && this._rendered !== undefined) text = this._rendered;
+    else if (this._error) error = this._error;
+    else text = '…';
+    const key = error !== null ? '\u0000' + error : text;
+    if (key === this._shown) return;          // HA re-sends unchanged text; do no DOM work
+    this._shown = key;
+    const md = this._elMd;
+    while (md.firstChild) md.removeChild(md.firstChild);
+    if (error !== null) {
+      const el = document.createElement('div');
+      el.className = 'err';
+      el.textContent = error;
+      md.appendChild(el);
+      return;
+    }
+    parseMarkdown(text).forEach((b) => {
+      let el;
+      if (b.kind === 'hr') {
+        el = document.createElement('hr');
+      } else if (b.kind === 'li') {
+        el = document.createElement('div');
+        el.className = 'li';
+        const mk = document.createElement('span');
+        mk.className = 'mk';
+        mk.textContent = b.marker;
+        const body = document.createElement('span');
+        appendInline(body, b.text);
+        el.appendChild(mk);
+        el.appendChild(body);
+      } else {
+        el = document.createElement('div');
+        el.className = b.kind === 'h' ? 'h h' + b.level : 'p';
+        appendInline(el, b.text);
+      }
+      md.appendChild(el);
+    });
+  }
+}
+
+/* ================================================================== *
  * Probe - what is this panel actually running?
  *
  * Drop it on a dashboard once, read the numbers off the glass, delete it.
@@ -5143,6 +5386,9 @@ const EDITOR_LABELS = {
   forecast_type: 'Forecast',
   forecast_count: 'Forecast entries',
   hour_24: '24-hour clock',
+  content: 'Content (Markdown, templates allowed)',
+  align: 'Alignment',
+  transparent: 'Transparent background',
   show_date: 'Show the date',
   show_seconds: 'Show seconds',
   show_art: 'Show album art',
@@ -5472,6 +5718,28 @@ const CLOCK_SCHEMA = [
   },
 ];
 
+const MARKDOWN_SCHEMA = [
+  { name: 'title', selector: { text: {} } },
+  {
+    name: '', type: 'grid', schema: [
+      { name: 'icon', selector: { icon: {} } },
+      { name: 'height', selector: { number: { min: 60, max: MAX_CARD_HEIGHT, step: 2, mode: 'box' } } },
+    ],
+  },
+  { name: 'content', required: true, selector: { template: {} } },
+  {
+    name: '', type: 'grid', schema: [
+      { name: 'align', selector: { select: { mode: 'dropdown', options: [
+        { value: 'start', label: 'Left / top' },
+        { value: 'center', label: 'Centred' },
+      ] } } },
+      { name: 'transparent', selector: { boolean: {} } },
+    ],
+  },
+  { name: 'accent', selector: { text: {} } },
+  { name: 'more_info', selector: { boolean: {} } },
+];
+
 /* The climate card is a control card, so it takes the control options plus a
    range of its own. */
 const CLIMATE_SCHEMA = SHARED_SCHEMA.concat([
@@ -5764,6 +6032,16 @@ class NsPanelCalendarCardEditor extends NsBaseCardEditor {
     return 'Colours: the first rule whose text is found in an event’s title wins ' +
       '(case is ignored, and a regex works too). Its colour paints the title and ' +
       'the stripe; a calendar’s own colour only paints the stripe.';
+  }
+}
+
+class NsPanelMarkdownCardEditor extends NsBaseCardEditor {
+  static get cardType() { return 'nspanel-markdown-card'; }
+  static get hasEntityRow() { return false; }
+  static get rows() { return MARKDOWN_SCHEMA; }
+  static get note() {
+    return 'Content is Markdown and may contain Home Assistant templates; HA renders ' +
+      'them and sends the text again when an entity it reads changes.';
   }
 }
 
@@ -6147,6 +6425,7 @@ customElements.define('nspanel-status-card', NsPanelStatusCard);
 customElements.define('nspanel-weather-card', NsPanelWeatherCard);
 customElements.define('nspanel-clock-card', NsPanelClockCard);
 customElements.define('nspanel-calendar-card', NsPanelCalendarCard);
+customElements.define('nspanel-markdown-card', NsPanelMarkdownCard);
 customElements.define('nspanel-swipe-card', NsPanelSwipeCard);
 customElements.define('nspanel-camera-card', NsPanelCameraCard);
 customElements.define('nspanel-screensaver', NsPanelScreensaverCard);
@@ -6166,6 +6445,7 @@ customElements.define('nspanel-status-card-editor', NsPanelStatusCardEditor);
 customElements.define('nspanel-weather-card-editor', NsPanelWeatherCardEditor);
 customElements.define('nspanel-clock-card-editor', NsPanelClockCardEditor);
 customElements.define('nspanel-calendar-card-editor', NsPanelCalendarCardEditor);
+customElements.define('nspanel-markdown-card-editor', NsPanelMarkdownCardEditor);
 
 window.customCards = window.customCards || [];
 window.customCards.push(
@@ -6260,6 +6540,12 @@ window.customCards.push(
     preview: true,
   },
   {
+    type: 'nspanel-markdown-card',
+    name: 'NSPanel Markdown',
+    description: 'Your own text in Markdown, with Home Assistant templates rendered by HA.',
+    preview: true,
+  },
+  {
     type: 'nspanel-screensaver',
     name: 'NSPanel Screensaver',
     description: 'Configures the native NSPanel app\'s screensaver. Renders nothing in a browser.',
@@ -6294,6 +6580,7 @@ window.NsPanelCards = {
   NsPanelStatusCard,
   NsPanelWeatherCard,
   NsPanelClockCard,
+  NsPanelMarkdownCard,
   NsPanelCalendarCard,
   NsInfoCard,
   NsPanelLightCardEditor,
@@ -6310,6 +6597,7 @@ window.NsPanelCards = {
   NsPanelStatusCardEditor,
   NsPanelWeatherCardEditor,
   NsPanelClockCardEditor,
+  NsPanelMarkdownCardEditor,
   NsPanelCalendarCardEditor,
   NsSheet,
 };

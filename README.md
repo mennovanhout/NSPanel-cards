@@ -65,6 +65,7 @@ It starts with installing these cards.
 | `custom:nspanel-weather-card` | Current conditions and a short forecast. |
 | `custom:nspanel-clock-card` | Time, date, and an optional line from any entity. For the page a panel idles on. |
 | `custom:nspanel-calendar-card` | What is coming up from one or more calendars — bin days, birthdays — with colours picked by the event's title. |
+| `custom:nspanel-markdown-card` | Your own text in Markdown, with Home Assistant templates rendered by HA. |
 | `custom:nspanel-probe-card` | Diagnostics. Prints viewport, devicePixelRatio, WebView version and CSS feature support, read straight off the glass. |
 
 ## Gestures
@@ -997,6 +998,38 @@ event its state carries. The native app draws the same card from app 0.12.0, wit
 | `colors` | — | `[{match, color, background}]`, first match wins |
 | `height` | `260` | |
 
+### Markdown
+
+```yaml
+type: custom:nspanel-markdown-card
+height: 300
+align: center
+transparent: true
+content: |
+  # Je vertrekt over {{ ((as_datetime(state_attr('timer.vertrektimer', 'finishes_at'))
+     - now()).total_seconds() / 60) | round(0, 'ceil') | int }} min
+  Alles uit, alarm aan, poort op slot
+```
+
+`content` is Markdown and may contain Jinja. Home Assistant renders the template
+(`render_template` over the websocket) and sends it again whenever an entity it reads
+changes, and once a minute when it reads `now()`; the card never evaluates a template itself.
+The Markdown is the part a panel tile can hold: `#`, `##`, `###` headings, `-`/`*` and `1.`
+lists, `---` rules, paragraphs (a single newline is a line break, as in HA's own markdown
+card), and `**bold**`, `*italic*`, `~~strike~~`, `` `code` ``. No tables, images, links or
+HTML. Text that does not fit the height is cut at the bottom.
+
+| Option | Default | |
+| --- | --- | --- |
+| `content` | `''` | Markdown, templates allowed |
+| `title`, `icon` | none | an optional header row |
+| `align` | `start` | `center` centres every block, across and down |
+| `transparent` | `false` | no card surface, for text straight on the page |
+| `accent` | text colour | heading and list-marker colour |
+
+The native app draws the same card from the same config, and draws Home Assistant's own
+`type: markdown` card as this one too (`text_only: true` there is `transparent: true` here).
+
 ### Shared options
 
 | Option | Default | |
@@ -1163,10 +1196,8 @@ makes the panel a Home Assistant device: proximity, illuminance, a screensaver, 
 announcements and built-in sounds, and an update entity through which the panel installs new
 releases itself. It starts on boot, and it clicks when touched. The reason it exists is the
 panel's WebView: the frontend running inside it is most of the lag, and measured on the panel
-the app is not close. The app also draws two things the browser does not: HA's own
-`type: markdown` card and a native-only `custom:nspanel-markdown-card` (Markdown with templates
-that Home Assistant renders) - see its README; in a browser that second one shows as an error,
-so keep it to a dashboard only the panel reads, or use HA's `markdown` card, which both draw. The
+the app is not close. The app also draws HA's own
+`type: markdown` card natively, as its `custom:nspanel-markdown-card` (see Markdown above). The
 [tutorial](https://github.com/mennovanhout/nspanelpro-flutter/blob/main/TUTORIAL.md) goes
 from these cards to a working panel.
 
