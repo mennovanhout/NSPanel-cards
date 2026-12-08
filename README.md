@@ -970,8 +970,9 @@ dialog.
 The events come from Home Assistant's calendar subscription, which pushes changes as they
 happen (Home Assistant 2026.5 and later). On an older Home Assistant the card asks the REST
 API every 15 minutes instead, and where it can do neither — the
-[kiosk page](#running-it-without-the-home-assistant-frontend) against an old Home Assistant —
-each calendar shows the one next event its state carries. Rows that do not fit the card's
+[kiosk page](#running-it-without-the-home-assistant-frontend) or the
+[native app](#the-native-app) against an old Home Assistant — each calendar shows the one next
+event its state carries. The native app draws the same card from app 0.12.0, without the tap. Rows that do not fit the card's
 `height` are left out rather than cut in half.
 
 | Option | Default | |
@@ -1109,6 +1110,7 @@ card, or the browser gets a blank page.
 | `move_every` | `60` | seconds between spots while it wanders; 10 at the least |
 | `clock_size` | `64` | height of the digits in px, 24-160; the date, the weather and the panel scale with it |
 | `clock_date` | `true` | the day and date under the time |
+| `hour_24` | `true` | `false` for a 12-hour clock, 3:05 with a small am/pm, as on the clock card (app 0.12.0) |
 | `frost` | `true` | the frosted panel behind the clock; `false` for the text alone |
 | **Weather** | | |
 | `weather` | none | a `weather.*` entity: the condition and the temperature now, under the date |
@@ -1148,7 +1150,10 @@ makes the panel a Home Assistant device: proximity, illuminance, a screensaver, 
 announcements and built-in sounds, and an update entity through which the panel installs new
 releases itself. It starts on boot, and it clicks when touched. The reason it exists is the
 panel's WebView: the frontend running inside it is most of the lag, and measured on the panel
-the app is not close. The
+the app is not close. The app also draws two things the browser does not: HA's own
+`type: markdown` card and a native-only `custom:nspanel-markdown-card` (Markdown with templates
+that Home Assistant renders) - see its README; in a browser that second one shows as an error,
+so keep it to a dashboard only the panel reads, or use HA's `markdown` card, which both draw. The
 [tutorial](https://github.com/mennovanhout/nspanelpro-flutter/blob/main/TUTORIAL.md) goes
 from these cards to a working panel.
 
