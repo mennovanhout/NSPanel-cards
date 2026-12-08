@@ -47,7 +47,7 @@
  * move, so a swipe card wrapping these cards keeps working. See _onMove.
  */
 
-const NSPANEL_VERSION = '0.15.0';
+const NSPANEL_VERSION = '0.16.0';
 
 console.info(
   `%c NSPANEL-CARDS %c v${NSPANEL_VERSION} `,
@@ -2083,6 +2083,54 @@ function moreInfo(node, entityId) {
   fireEvent(node, 'hass-more-info', { entityId });
 }
 
+/* A `tap_action` in Home Assistant's own shape - the one Mushroom and the
+   built-in cards take - so a config written for those moves across unchanged.
+   Only an object with an `action` counts; anything else means "not set", and
+   the card does what it did before. */
+function hasAction(a) {
+  return !!a && typeof a === 'object' && typeof a.action === 'string';
+}
+
+/* Inside the HA frontend the action is handed to HA itself through the
+   `hass-action` event: that is exactly the code path Mushroom uses, so
+   `confirmation`, `assist`, `fire-dom-event` and whatever HA adds next all
+   work without a line of ours. Outside it - the kiosk page, the bench - nothing
+   listens for that event, so the actions that make sense without a frontend
+   are run here. `navigate` is not one of them: there are no views to go to. */
+function runAction(node, hass, entityId, action) {
+  if (customElements.get('home-assistant')) {
+    fireEvent(node, 'hass-action', {
+      config: { entity: entityId, tap_action: action },
+      action: 'tap',
+    });
+    return;
+  }
+  switch (action.action) {
+    case 'more-info':
+      moreInfo(node, action.entity || entityId);
+      break;
+    case 'toggle':
+      if (hass && entityId) hass.callService('homeassistant', 'toggle', { entity_id: entityId });
+      break;
+    case 'perform-action':
+    case 'call-service': {
+      const name = String(action.perform_action || action.service || '');
+      const dot = name.indexOf('.');
+      if (!hass || dot < 1) break;
+      // The kiosk's callService has no target argument; HA takes the same keys
+      // as service data, so the target is folded in.
+      hass.callService(name.slice(0, dot), name.slice(dot + 1),
+        Object.assign({}, action.data || action.service_data, action.target));
+      break;
+    }
+    case 'url':
+      if (action.url_path) window.open(action.url_path);
+      break;
+    default:
+      break;
+  }
+}
+
 class NsInfoCard extends HTMLElement {
   constructor() {
     super();
@@ -2187,10 +2235,25 @@ class NsInfoCard extends HTMLElement {
      history and settings already live. Nothing worth reimplementing. */
   _bindMoreInfo(surface, entityIdFn) {
     surface.addEventListener('click', () => {
-      if (!this._config.more_info) return;
       const id = entityIdFn ? entityIdFn() : this._config.entity;
-      if (id) moreInfo(this, id);
+      this._tap(id);
     });
+  }
+
+  /* What a tap on `entityId` does. A `tap_action` wins - the item's own, then
+     the card's - so a reading can double as a switch for the thing it
+     measures; without one it is more-info, and `more_info: false` turns that
+     off. Only the cards whose defaults list `tap_action` read it, so the option
+     cannot quietly work on a card whose README and editor do not offer it. */
+  _tap(entityId, itemAction) {
+    const own = 'tap_action' in this.constructor.defaultOptions
+      ? this._config.tap_action : null;
+    const action = hasAction(itemAction) ? itemAction : (hasAction(own) ? own : null);
+    if (action) {
+      runAction(this, this._hass, entityId, action);
+      return;
+    }
+    if (this._config.more_info && entityId) moreInfo(this, entityId);
   }
 
   /* The opening of every info card's shadow DOM: tokens, height, accent. */
@@ -2221,7 +2284,7 @@ class NsPanelSensorCard extends NsInfoCard {
   static get defaultOptions() {
     return {
       decimals: null, unit: null, min: null, max: null, bar: null,
-      severity: null, secondary: null,
+      severity: null, secondary: null, tap_action: null,
     };
   }
 
@@ -2346,7 +2409,7 @@ class NsPanelSensorsCard extends NsInfoCard {
   static get cardType() { return 'nspanel-sensors-card'; }
   static get requiresEntity() { return false; }
   static get accent() { return '#7cc4ff'; }
-  static get defaultOptions() { return { entities: [], show_icons: true }; }
+  static get defaultOptions() { return { entities: [], show_icons: true, tap_action: null }; }
 
   static getStubConfig(hass) {
     const found = hass && hass.states
@@ -2362,7 +2425,8 @@ class NsPanelSensorsCard extends NsInfoCard {
     }
   }
 
-  /* Each item is either "sensor.x" or {entity, name, icon, unit, decimals}. */
+  /* Each item is either "sensor.x" or {entity, name, icon, unit, decimals,
+     tap_action}. */
   get _items() {
     const list = Array.isArray(this._config.entities) ? this._config.entities : [];
     return list
@@ -2389,9 +2453,7 @@ class NsPanelSensorsCard extends NsInfoCard {
       cell.className = 'cell';
       cell.innerHTML = (this._config.show_icons ? '<ha-icon></ha-icon>' : '') +
         '<div class="cv"></div><div class="cl"></div>';
-      cell.addEventListener('click', () => {
-        if (this._config.more_info) moreInfo(this, item.entity);
-      });
+      cell.addEventListener('click', () => this._tap(item.entity, item.tap_action));
       strip.appendChild(cell);
       return {
         item,
@@ -4611,6 +4673,7 @@ const EDITOR_LABELS = {
   swap_press_actions: 'Swap tap and hold actions',
   long_press: 'Detail action (hold, or tap when swapped)',
   tap: 'Tap action',
+  tap_action: 'What a tap does (blank = more-info)',
   long_press_ms: 'Long press (ms)',
   step: 'Step for the +/- buttons',
   haptics: 'Haptics',
@@ -4847,6 +4910,7 @@ const SENSOR_SCHEMA = INFO_SCHEMA.concat([
     ],
   },
   { name: 'bar', selector: { boolean: {} } },
+  { name: 'tap_action', selector: { ui_action: { default_action: 'more-info' } } },
   {
     name: 'severity', selector: listOf({
       above: { required: true, selector: { number: { mode: 'box' } } },
@@ -4862,9 +4926,11 @@ const SENSORS_SCHEMA = INFO_SCHEMA.concat([
       icon: { selector: { icon: {} } },
       unit: { selector: { text: {} } },
       decimals: { selector: { number: { min: 0, max: 4, step: 1, mode: 'box' } } },
+      tap_action: { selector: { ui_action: { default_action: 'more-info' } } },
     }), 'name', 'entity'),
   },
   { name: 'show_icons', selector: { boolean: {} } },
+  { name: 'tap_action', selector: { ui_action: { default_action: 'more-info' } } },
 ]);
 
 const STATUS_SCHEMA = INFO_SCHEMA.concat([

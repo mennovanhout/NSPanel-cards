@@ -158,6 +158,73 @@ async function run() {
     assert(BUTTON_SCHEMA.find((r) => r.name === 'buttons').selector.object.fields.feedback_ms, 'button field');
     const status = STATUS_SCHEMA.find((r) => r.name === 'entities').selector.object.fields;
     assert(status.color && status.background, 'status fields');
+    assert(flat(SENSOR_SCHEMA).some((r) => r.name === 'tap_action'), 'sensor tap_action');
+    assert(SENSORS_SCHEMA.some((r) => r.name === 'tap_action'), 'sensors tap_action');
+    assert(SENSORS_SCHEMA.find((r) => r.name === 'entities').selector.object.fields.tap_action,
+      'sensors item tap_action');
+  });
+  // The recording hass for tap_action: domain, service and data, not just the service.
+  const full = [];
+  const recordFull = () => {
+    full.length = 0;
+    card.hass = {states: STATES, callService: (d, s, data) => {
+      full.push(`${d}.${s} ${JSON.stringify(data)}`); return Promise.resolve();
+    }};
+  };
+  await test('sensors: an entry\'s tap_action wins, the card\'s covers the rest', async () => {
+    await mount('nspanel-sensors-card', {
+      tap_action: {action: 'toggle'},
+      entities: [
+        {entity: 'binary_sensor.leak', tap_action: {action: 'perform-action',
+          perform_action: 'switch.toggle', target: {entity_id: 'switch.radiator'}}},
+        'binary_sensor.door',
+      ],
+    });
+    recordFull();
+    const cells = card.shadowRoot.querySelectorAll('.cell');
+    cells[0].click();
+    cells[1].click();
+    assert(full[0] === 'switch.toggle {"entity_id":"switch.radiator"}', full[0]);
+    assert(full[1] === 'homeassistant.toggle {"entity_id":"binary_sensor.door"}', full[1]);
+    assert(opened.length === 0, 'more-info opened as well');
+  });
+  await test('sensors: without a tap_action it is more-info, and more_info: false is nothing', async () => {
+    await mount('nspanel-sensors-card', {entities: ['binary_sensor.door',
+      {entity: 'binary_sensor.leak', tap_action: {action: 'call-service', service: 'script.turn_on',
+        data: {entity_id: 'script.s'}}}]});
+    recordFull();
+    const cells = card.shadowRoot.querySelectorAll('.cell');
+    cells[0].click();
+    cells[1].click();
+    assert(opened.join() === 'binary_sensor.door', opened.join());
+    assert(full.join() === 'script.turn_on {"entity_id":"script.s"}', full.join());
+    await mount('nspanel-sensors-card', {more_info: false, entities: ['binary_sensor.door']});
+    card.shadowRoot.querySelector('.cell').click();
+    assert(opened.length === 0, 'more_info: false still opened it');
+  });
+  await test('sensor: tap_action on the card, none silences it', async () => {
+    await mount('nspanel-sensor-card', {entity: 'binary_sensor.door', tap_action: {action: 'toggle'}});
+    recordFull();
+    card._card.click();
+    assert(full.join() === 'homeassistant.toggle {"entity_id":"binary_sensor.door"}', full.join());
+    await mount('nspanel-sensor-card', {entity: 'binary_sensor.door', tap_action: {action: 'none'}});
+    recordFull();
+    card._card.click();
+    assert(!full.length && !opened.length, 'none still did something');
+  });
+  // Last: once home-assistant is defined it stays defined, and every tap goes to HA.
+  await test('inside Home Assistant the action is handed to HA as hass-action', async () => {
+    customElements.define('home-assistant', class extends HTMLElement {});
+    const action = {action: 'perform-action', perform_action: 'switch.toggle'};
+    await mount('nspanel-sensors-card', {entities: [{entity: 'binary_sensor.door', tap_action: action}]});
+    recordFull();
+    let got = null;
+    card.addEventListener('hass-action', (e) => { got = e.detail; });
+    card.shadowRoot.querySelector('.cell').click();
+    assert(got && got.action === 'tap', 'no hass-action');
+    assert(got.config.entity === 'binary_sensor.door' && got.config.tap_action === action,
+      JSON.stringify(got.config));
+    assert(!full.length, 'called the service itself as well');
   });
   document.querySelector('#result').textContent = JSON.stringify(results, null, 2);
   document.documentElement.dataset.testStatus = results.every((r) => r.passed) ? 'passed' : 'failed';

@@ -78,7 +78,9 @@ It starts with installing these cards.
 <img src="docs/images/sheet.png" alt="The long-press control: a tall amber slider at 68% on the left; on the right 68% in large type, a minus and plus button, and Low, Dinner, Full and Turn off as tiles; a round close button top right" width="300">
 
 Gestures apply to the control cards. The information cards are read-only: a tap opens HA's
-more-info dialog, which is where history and settings already live.
+more-info dialog, which is where history and settings already live. The sensor and sensors
+cards also take HA's own [`tap_action`](#a-tap-that-does-something-else), for a reading that
+doubles as the switch for what it measures.
 
 ## Language
 
@@ -123,7 +125,7 @@ That rules out `color-mix()` and CSS nesting; neither is used.
 ### Manual
 
 1. Copy `dist/nspanel-cards.js` to `/config/www/nspanel-cards.js`
-2. Settings → Dashboards → ⋮ → Resources → `/local/nspanel-cards.js?v=0.15.0`, type
+2. Settings → Dashboards → ⋮ → Resources → `/local/nspanel-cards.js?v=0.16.0`, type
    **JavaScript module**
 
 Home Assistant caches `/local/` hard. Bump the `?v=` when you update, or you will be looking at
@@ -748,6 +750,7 @@ height: 222
 | `secondary` | — | an entity for the line underneath |
 | `unit` | the entity's own | `''` to hide it |
 | `decimals` | 1 below 100, 0 above | |
+| `tap_action` | more-info | HA's own action; see [below](#a-tap-that-does-something-else) |
 
 ### Sensors
 
@@ -765,8 +768,37 @@ entities:
 ```
 
 Two to four entities; a fifth is ignored rather than squeezed in. An entry is either a bare
-`sensor.x` or a map taking `entity`, `name`, `icon`, `unit` and `decimals`. `show_icons: false`
-drops the icons and gives the numbers the room.
+`sensor.x` or a map taking `entity`, `name`, `icon`, `unit`, `decimals` and `tap_action`.
+`show_icons: false` drops the icons and gives the numbers the room. A `tap_action` on the card
+applies to every reading; one on an entry applies to that reading and wins over the card's.
+
+#### A tap that does something else
+
+A tap on a reading opens its more-info dialog. `tap_action` replaces that, in the same shape
+HA's own cards and Mushroom take, so a config written for those moves across unchanged - here
+the attic's temperature is also the button for its radiator:
+
+```yaml
+type: custom:nspanel-sensors-card
+title: Attic
+entities:
+  - entity: sensor.attic_temperature
+    name: Attic
+    tap_action:
+      action: perform-action
+      perform_action: switch.toggle
+      target:
+        entity_id: switch.attic_radiator
+  - sensor.attic_humidity
+```
+
+Inside Home Assistant the action is handed to HA itself, so everything it supports works:
+`more-info`, `toggle` (the reading's own entity), `perform-action` (and the older
+`call-service`), `navigate`, `url`, `assist`, `fire-dom-event`, `none`, and `confirmation`.
+`more_info: false` only matters when there is no `tap_action`. On the
+[kiosk page](#running-it-without-the-home-assistant-frontend) there is no frontend to hand it
+to: `toggle`, `perform-action` and `url` run, the rest do nothing. The
+[native app](#the-native-app) runs `toggle` and `perform-action`.
 
 ### Status
 
@@ -915,7 +947,7 @@ every minute; the panel can take it, but it is one more thing running.
 
 The drag, preset and long-press options apply to the control cards. The information cards take
 `entity`/`entities`, `title`, `icon`, `height`, `accent` and `more_info`, plus whatever is
-listed in their own section above.
+listed in their own section above (the sensor and sensors cards' `tap_action`, for one).
 
 ### A full 480×480 panel view
 
