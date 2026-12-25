@@ -162,6 +162,8 @@ async function run() {
     assert(SENSORS_SCHEMA.some((r) => r.name === 'tap_action'), 'sensors tap_action');
     assert(SENSORS_SCHEMA.find((r) => r.name === 'entities').selector.object.fields.tap_action,
       'sensors item tap_action');
+    const reading = SENSORS_SCHEMA.find((r) => r.name === 'entities').selector.object.fields;
+    assert(reading.state_entity && reading.color, 'sensors item state_entity and color');
     const cal = CALENDAR_SCHEMA.find((r) => r.name === 'colors').selector.object.fields;
     assert(cal.match && cal.color && cal.background, 'calendar colour fields');
   });
@@ -203,6 +205,36 @@ async function run() {
     await mount('nspanel-sensors-card', {more_info: false, entities: ['binary_sensor.door']});
     card.shadowRoot.querySelector('.cell').click();
     assert(opened.length === 0, 'more_info: false still opened it');
+  });
+  await test('sensors: state_entity lights a reading, in its own colour or the accent', async () => {
+    const at = (state) => Object.assign({}, STATES, {
+      'switch.radiator': {entity_id: 'switch.radiator', state, attributes: {}},
+      'binary_sensor.on': {entity_id: 'binary_sensor.on', state: 'on', attributes: {}},
+    });
+    await mount('nspanel-sensors-card', {accent: '#00ff00', entities: [
+      {entity: 'binary_sensor.door', state_entity: 'switch.radiator', color: 'ffa500'},
+      {entity: 'binary_sensor.door', state_entity: 'switch.radiator'},
+      {entity: 'binary_sensor.on', color: '#ffa500'},
+    ]});
+    const cells = [...card.shadowRoot.querySelectorAll('.cell')];
+    const lit = () => cells.map((c) => c.classList.contains('lit')).join();
+    const look = (c, sel) => getComputedStyle(c.querySelector(sel)).color;
+    card.hass = {states: at('off')};
+    await wait(30);
+    assert(lit() === 'false,false,false', 'off: ' + lit());
+    // only the switch changes, not the reading: the card has to be watching it
+    card.hass = {states: at('on')};
+    await wait(30);
+    assert(lit() === 'true,true,false', 'on: ' + lit());
+    assert(look(cells[0], 'ha-icon') === 'rgb(255, 165, 0)', look(cells[0], 'ha-icon'));
+    assert(look(cells[0], '.cl') === 'rgb(255, 165, 0)', look(cells[0], '.cl'));
+    assert(look(cells[0], '.cv') !== 'rgb(255, 165, 0)', 'the number was coloured');
+    assert(getComputedStyle(cells[0]).backgroundColor === 'rgba(255, 165, 0, 0.34)',
+      getComputedStyle(cells[0]).backgroundColor);
+    assert(look(cells[1], '.cl') === 'rgb(0, 255, 0)', look(cells[1], '.cl'));
+    card.hass = {states: at('unavailable')};
+    await wait(30);
+    assert(lit() === 'false,false,false', 'unavailable: ' + lit());
   });
   await test('sensor: tap_action on the card, none silences it', async () => {
     await mount('nspanel-sensor-card', {entity: 'binary_sensor.door', tap_action: {action: 'toggle'}});

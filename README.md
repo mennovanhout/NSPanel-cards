@@ -775,7 +775,8 @@ entities:
 ```
 
 Two to four entities; a fifth is ignored rather than squeezed in. An entry is either a bare
-`sensor.x` or a map taking `entity`, `name`, `icon`, `unit`, `decimals` and `tap_action`.
+`sensor.x` or a map taking `entity`, `name`, `icon`, `unit`, `decimals`, `tap_action`,
+`state_entity` and `color`.
 `show_icons: false` drops the icons and gives the numbers the room. A `tap_action` on the card
 applies to every reading; one on an entry applies to that reading and wins over the card's.
 
@@ -806,6 +807,31 @@ Inside Home Assistant the action is handed to HA itself, so everything it suppor
 [kiosk page](#running-it-without-the-home-assistant-frontend) there is no frontend to hand it
 to: `toggle`, `perform-action` and `url` run, the rest do nothing. The
 [native app](#the-native-app) runs `toggle` and `perform-action`.
+
+#### A reading that lights up
+
+A reading shows a number, so it cannot show whether the switch behind its tap is on. Give it a
+`state_entity` and it can: while that entity is `on`, the tile, icon and name take the colour,
+and the number stays white. `color` is that colour, in hex; without it the card's `accent` is
+used. The same two options the [button card](#buttons) has:
+
+```yaml
+type: custom:nspanel-sensors-card
+title: Attic
+entities:
+  - entity: sensor.attic_temperature
+    name: Attic
+    state_entity: switch.attic_radiator
+    color: '#ffa500'
+    tap_action:
+      action: perform-action
+      perform_action: switch.toggle
+      target:
+        entity_id: switch.attic_radiator
+```
+
+It follows the switch, not the tap, so it is also right when an automation turned the radiator
+on. `color` does nothing without a `state_entity`.
 
 ### Status
 

@@ -1908,6 +1908,10 @@ const INFO_CSS = `
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* its state_entity is on. The number stays white: it is what you read from
+   across the room, and the tile, icon and name say "on" without it. */
+.cell.lit { background: var(--ns-accent-dim); }
+.cell.lit ha-icon, .cell.lit .cl { color: var(--ns-accent); }
 
 /* the status grid */
 .grid {
@@ -2440,7 +2444,7 @@ class NsPanelSensorsCard extends NsInfoCard {
   }
 
   /* Each item is either "sensor.x" or {entity, name, icon, unit, decimals,
-     tap_action}. */
+     tap_action, state_entity, color}. */
   get _items() {
     const list = Array.isArray(this._config.entities) ? this._config.entities : [];
     return list
@@ -2449,7 +2453,22 @@ class NsPanelSensorsCard extends NsInfoCard {
       .slice(0, 4);
   }
 
-  _entityIds() { return this._items.map((i) => i.entity); }
+  _entityIds() {
+    const ids = [];
+    this._items.forEach((i) => {
+      ids.push(i.entity);
+      if (i.state_entity) ids.push(i.state_entity);
+    });
+    return ids;
+  }
+
+  /* Only a `state_entity` lights a reading. Falling back to the reading's own
+     entity, as the button card does, would light every binary_sensor that is
+     on in dashboards that never asked for it. */
+  _lit(item) {
+    const s = item.state_entity ? this._state(item.state_entity) : null;
+    return !!s && s.state === 'on';
+  }
 
   _build() {
     if (this._built || !this._config) return;
@@ -2465,12 +2484,18 @@ class NsPanelSensorsCard extends NsInfoCard {
     this._cells = this._items.map((item) => {
       const cell = document.createElement('div');
       cell.className = 'cell';
+      // a colour of its own: the lit state uses it instead of the card's accent
+      if (item.color) {
+        cell.style.setProperty('--ns-accent', cssColor(item.color));
+        cell.style.setProperty('--ns-accent-dim', tintStops(item.color).weak);
+      }
       cell.innerHTML = (this._config.show_icons ? '<ha-icon></ha-icon>' : '') +
         '<div class="cv"></div><div class="cl"></div>';
       cell.addEventListener('click', () => this._tap(item.entity, item.tap_action));
       strip.appendChild(cell);
       return {
         item,
+        el: cell,
         icon: cell.querySelector('ha-icon'),
         value: cell.querySelector('.cv'),
         label: cell.querySelector('.cl'),
@@ -2490,6 +2515,7 @@ class NsPanelSensorsCard extends NsInfoCard {
         : (n === null ? (s ? s.state : '—') : fmt(n, c.item.decimals));
       c.value.innerHTML = unit && !broken ? `${text}<small>${unit}</small>` : text;
       c.label.textContent = c.item.name || friendly(s, c.item.entity);
+      c.el.classList.toggle('lit', this._lit(c.item));
       if (c.icon) {
         c.icon.setAttribute('icon',
           c.item.icon || (s && s.attributes.icon) || classIcon(s, c.item.entity));
@@ -5628,6 +5654,8 @@ const SENSORS_SCHEMA = INFO_SCHEMA.concat([
       unit: { selector: { text: {} } },
       decimals: { selector: { number: { min: 0, max: 4, step: 1, mode: 'box' } } },
       tap_action: { selector: { ui_action: { default_action: 'more-info' } } },
+      state_entity: { selector: { entity: {} } },
+      color: { selector: { text: {} } },
     }), 'name', 'entity'),
   },
   { name: 'show_icons', selector: { boolean: {} } },
