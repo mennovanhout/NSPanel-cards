@@ -127,7 +127,7 @@ That rules out `color-mix()` and CSS nesting; neither is used.
 ### Manual
 
 1. Copy `dist/nspanel-cards.js` to `/config/www/nspanel-cards.js`
-2. Settings → Dashboards → ⋮ → Resources → `/local/nspanel-cards.js?v=0.17.1`, type
+2. Settings → Dashboards → ⋮ → Resources → `/local/nspanel-cards.js?v=0.18.0`, type
    **JavaScript module**
 
 Home Assistant caches `/local/` hard. Bump the `?v=` when you update, or you will be looking at
@@ -831,7 +831,7 @@ entities:
 ```
 
 It follows the switch, not the tap, so it is also right when an automation turned the radiator
-on. `color` does nothing without a `state_entity`.
+on. `color` does nothing without a `state_entity`. The native app does the same from app 0.13.0.
 
 ### Status
 
