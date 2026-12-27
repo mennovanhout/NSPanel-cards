@@ -6261,6 +6261,10 @@ class NsPanelCameraCard extends NsInfoCard {
 
 const SWIPE_CSS = `
 :host { display: block; }
+/* .dots sets display: flex, and a class rule outranks the UA sheet's
+   [hidden] { display: none } - without this, dots: false leaves the dots on
+   screen. The same rule lives in BASE_CSS for the other cards' shadows. */
+[hidden] { display: none !important; }
 .wrap { position: relative; }
 .swipe {
   display: flex;
