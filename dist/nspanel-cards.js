@@ -230,6 +230,7 @@ const I18N = {
     enterCode: 'Enter the code', wrongCode: 'Wrong code',
     // weather: the condition ids that do not survive a naive de-slugging, and
     // the rest, so they can be translated
+    wind: 'Wind',
     'cond.clear-night': 'Clear', 'cond.cloudy': 'Cloudy', 'cond.exceptional': 'Severe',
     'cond.fog': 'Fog', 'cond.hail': 'Hail', 'cond.lightning': 'Lightning',
     'cond.lightning-rainy': 'Thunder, rain', 'cond.partlycloudy': 'Partly cloudy',
@@ -293,6 +294,7 @@ const I18N = {
     triggered: 'ALARM',
     changedBy: (who) => `door ${who}`,
     enterCode: 'Voer de code in', wrongCode: 'Verkeerde code',
+    wind: 'Wind',
     'cond.clear-night': 'Helder', 'cond.cloudy': 'Bewolkt', 'cond.exceptional': 'Extreem weer',
     'cond.fog': 'Mist', 'cond.hail': 'Hagel', 'cond.lightning': 'Onweer',
     'cond.lightning-rainy': 'Onweer, regen', 'cond.partlycloudy': 'Half bewolkt',
@@ -355,6 +357,7 @@ const I18N = {
     triggered: 'ALARM',
     changedBy: (who) => `von ${who}`,
     enterCode: 'Code eingeben', wrongCode: 'Falscher Code',
+    wind: 'Wind',
     'cond.clear-night': 'Klar', 'cond.cloudy': 'Bewölkt', 'cond.exceptional': 'Unwetter',
     'cond.fog': 'Nebel', 'cond.hail': 'Hagel', 'cond.lightning': 'Gewitter',
     'cond.lightning-rainy': 'Gewitter, Regen', 'cond.partlycloudy': 'Teilweise bewölkt',
@@ -418,6 +421,7 @@ const I18N = {
     triggered: 'POPLACH',
     changedBy: (who) => `změna: ${who}`,
     enterCode: 'Zadejte kód', wrongCode: 'Nesprávný kód',
+    wind: 'Vítr',
     'cond.clear-night': 'Jasno', 'cond.cloudy': 'Zataženo',
     'cond.exceptional': 'Extrémní počasí', 'cond.fog': 'Mlha', 'cond.hail': 'Kroupy',
     'cond.lightning': 'Bouřka', 'cond.lightning-rainy': 'Bouřka, déšť',
@@ -2057,6 +2061,25 @@ const INFO_CSS = `
 }
 .clock-t small { font-size: 34px; font-weight: 600; opacity: .55; margin-left: 4px; }
 .clock-d { font-size: 20px; font-weight: 600; color: var(--ns-muted); margin-top: 10px; }
+/* the weather beside it, 6 to 4. The time then has less than a card's width,
+   so it shrinks to what it says: --em is how wide that is in ems, and cqi is a
+   percent of the column (container units are in the Chromium 108 baseline). */
+.clock-layout.wx { display: flex; align-items: center; gap: 16px; }
+.wx .clock-main { flex: 6 1 0; min-width: 0; container-type: inline-size; }
+.wx .clock-t { font-size: min(88px, calc(100cqi / var(--em))); white-space: nowrap; }
+.wx .clock-t small { font-size: .386em; }
+.wx .clock-d { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clock-weather {
+  flex: 4 1 0;
+  min-width: 0;
+  text-align: center;
+  border-left: 1px solid var(--ns-line);
+  padding-left: 12px;
+}
+.clock-weather-icon { --mdc-icon-size: 40px; }
+.clock-weather-temp { font-size: 32px; font-weight: 700; }
+.clock-weather-condition { font-size: 14px; color: var(--ns-muted); }
+.clock-weather-wind { font-size: 13px; color: var(--ns-muted); }
 
 /* weather forecast strip */
 .fc { display: flex; gap: 8px; margin-top: 14px; }
@@ -4552,20 +4575,23 @@ class NsPanelClockCard extends NsInfoCard {
   _build() {
     if (this._built || !this._config) return;
     this._built = true;
+    const wx = !!this._config.weather_entity;
+    // the time's width in ems, a little over: 00:00, then :00, then am/pm
+    const em = 2.6 + (this._config.show_seconds ? 1.4 : 0) + (this._config.hour_24 ? 0 : 0.75);
     this.shadowRoot.innerHTML = `
       ${this._shell()}
         <div class="content" style="justify-content:center">
-          <div class="clock-layout" style="display:flex;align-items:center;width:100%;gap:16px">
-            <div class="clock-main" style="flex:6;min-width:0">
-              <div class="clock-t"></div>
+          <div class="clock-layout${wx ? ' wx' : ''}">
+            <div class="clock-main">
+              <div class="clock-t" style="--em:${em}"></div>
               <div class="clock-d"></div>
               <div class="sub" style="margin-top:8px"></div>
             </div>
-            <div class="clock-weather" style="flex:4;min-width:0;text-align:center;border-left:1px solid var(--ns-border);padding-left:12px" hidden>
-              <ha-icon class="clock-weather-icon" style="--mdc-icon-size:40px"></ha-icon>
-              <div class="clock-weather-temp" style="font-size:32px;font-weight:700;color:var(--ns-text)"></div>
-              <div class="clock-weather-condition" style="font-size:14px;color:var(--ns-muted)"></div>
-              <div class="clock-weather-wind" style="font-size:13px;color:var(--ns-muted)"></div>
+            <div class="clock-weather" ${wx ? '' : 'hidden'}>
+              <ha-icon class="clock-weather-icon"></ha-icon>
+              <div class="clock-weather-temp"></div>
+              <div class="clock-weather-condition"></div>
+              <div class="clock-weather-wind"></div>
             </div>
           </div>
         </div>
@@ -4575,7 +4601,6 @@ class NsPanelClockCard extends NsInfoCard {
     this._elTime = this.shadowRoot.querySelector('.clock-t');
     this._elDate = this.shadowRoot.querySelector('.clock-d');
     this._elSub = this.shadowRoot.querySelector('.sub');
-    this._elWeather = this.shadowRoot.querySelector('.clock-weather');
     this._elWeatherIcon = this.shadowRoot.querySelector('.clock-weather-icon');
     this._elWeatherTemp = this.shadowRoot.querySelector('.clock-weather-temp');
     this._elWeatherCondition = this.shadowRoot.querySelector('.clock-weather-condition');
@@ -4641,25 +4666,16 @@ class NsPanelClockCard extends NsInfoCard {
     this._elSub.hidden = !line;
 
     const weather = cfg.weather_entity ? this._state(cfg.weather_entity) : null;
-    this._elWeather.hidden = !cfg.weather_entity;
     if (cfg.weather_entity) {
-      const a = weather && weather.attributes ? weather.attributes : {};
-      const conditions = {
-        'clear-night': 'mdi:weather-night', cloudy: 'mdi:weather-cloudy',
-        exceptional: 'mdi:weather-cloudy-alert', fog: 'mdi:weather-fog',
-        hail: 'mdi:weather-hail', lightning: 'mdi:weather-lightning',
-        'lightning-rainy': 'mdi:weather-lightning-rainy', partlycloudy: 'mdi:weather-partly-cloudy',
-        pouring: 'mdi:weather-pouring', rainy: 'mdi:weather-rainy',
-        snowy: 'mdi:weather-snowy', 'snowy-rainy': 'mdi:weather-snowy-rainy',
-        sunny: 'mdi:weather-sunny', windy: 'mdi:weather-windy',
-        'windy-variant': 'mdi:weather-windy-variant'
-      };
-      this._elWeatherIcon.setAttribute('icon', conditions[weather && weather.state] || 'mdi:weather-cloudy');
-      const temp = a.temperature;
-      this._elWeatherTemp.textContent = temp == null ? '—' : `${Math.round(Number(temp))}${a.temperature_unit || '°'}`;
-      this._elWeatherCondition.textContent = weather ? this._t(weather.state) : 'Unavailable';
-      this._elWeatherWind.textContent = a.wind_speed == null ? '' :
-        `Wind ${Math.round(Number(a.wind_speed))} ${a.wind_speed_unit || ''}`.trim();
+      const a = (weather && weather.attributes) || {};
+      this._elWeatherIcon.setAttribute('icon',
+        WEATHER_ICONS[weather ? weather.state : ''] || 'mdi:weather-cloudy');
+      setText(this._elWeatherTemp, typeof a.temperature === 'number'
+        ? `${fmt(a.temperature, 0)}${a.temperature_unit || '°'}` : '—');
+      setText(this._elWeatherCondition, isBroken(weather)
+        ? this._t('unavailable') : conditionLabel(this._lang, weather.state));
+      setText(this._elWeatherWind, typeof a.wind_speed === 'number'
+        ? `${this._t('wind')} ${fmt(a.wind_speed, 0)} ${a.wind_speed_unit || ''}`.trim() : '');
     }
   }
 }
@@ -5510,6 +5526,7 @@ const EDITOR_LABELS = {
   forecast_type: 'Forecast',
   forecast_count: 'Forecast entries',
   hour_24: '24-hour clock',
+  weather_entity: 'Weather beside the clock',
   content: 'Content (Markdown, templates allowed)',
   align: 'Alignment',
   transparent: 'Transparent background',
@@ -5827,7 +5844,6 @@ const CALENDAR_SCHEMA = INFO_SCHEMA.concat([
 
 const CLOCK_SCHEMA = [
   { name: 'title', selector: { text: {} } },
-  { name: 'entity', selector: { entity: {} } },
   { name: 'weather_entity', selector: { entity: { domain: 'weather' } } },
   {
     name: '', type: 'grid', schema: [

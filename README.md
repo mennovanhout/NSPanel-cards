@@ -957,25 +957,25 @@ browser ignores the key and shows the normal card, so one dashboard works in bot
 
 ```yaml
 type: custom:nspanel-clock-card
-height: 156
+height: 220
 hour_24: true
 show_date: true
 entity: calendar.family
 weather_entity: weather.myhome
 ```
-  
-</td>
-<td>
-  <img src="docs/images/clock.png" alt="Clock with waste calendar & current weather" width="300">
-</td>
-</tr>  
-</table>
 
+</td>
+<td><img src="docs/images/clock.png" alt="A clock card with the date and the next waste collection under the time, and the current weather beside it" width="300"></td>
+</tr>
+</table>
 
 No entity required. If you give it one, its state — or its `message` attribute, which is what
 a calendar puts the event title in — becomes the line under the date. That is the lower card
 in the weather picture above. `show_seconds: true` re-arms the timer every second instead of
 every minute; the panel can take it, but it is one more thing running.
+
+`weather_entity` puts the weather now beside the time: icon, temperature, condition and wind.
+The native app draws it from app 0.14.0.
 
 ### Calendar
 

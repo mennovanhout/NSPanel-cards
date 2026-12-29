@@ -236,6 +236,46 @@ async function run() {
     await wait(30);
     assert(lit() === 'false,false,false', 'unavailable: ' + lit());
   });
+  await test('clock: the weather beside it speaks the language and leaves the time room', async () => {
+    const at = (state, language) => ({locale: {language}, states: Object.assign({}, STATES, {
+      'weather.w': {entity_id: 'weather.w', state, attributes: state === 'unavailable' ? {}
+        : {temperature: -12.4, temperature_unit: '°C', wind_speed: 10, wind_speed_unit: 'km/h'}},
+    })});
+    const text = (sel) => card.shadowRoot.querySelector('.clock-weather-' + sel).textContent;
+    await mount('nspanel-clock-card', {weather_entity: 'weather.w', show_seconds: true, hour_24: false});
+    card.hass = at('partlycloudy', 'nl');
+    await wait(30);
+    assert(text('condition') === 'Half bewolkt', text('condition'));
+    assert(text('temp') === '-12°C' && text('wind') === 'Wind 10 km/h', text('temp') + text('wind'));
+    card.hass = at('partlycloudy', 'cs');
+    await wait(30);
+    assert(text('condition') === 'Polojasno' && text('wind') === 'Vítr 10 km/h', text('wind'));
+    const main = card.shadowRoot.querySelector('.clock-main');
+    const size = parseFloat(getComputedStyle(card.shadowRoot.querySelector('.clock-t')).fontSize);
+    assert(size < 88 && size > 20, 'the time did not shrink: ' + size + ' in ' + main.clientWidth);
+    card.hass = at('unavailable', 'nl');
+    await wait(30);
+    assert(text('condition') === 'Niet beschikbaar' && text('temp') === '—' && !text('wind'), text('condition'));
+    await mount('nspanel-clock-card', {});
+    assert(getComputedStyle(card.shadowRoot.querySelector('.clock-weather')).display === 'none', 'weather unasked');
+    assert(getComputedStyle(card.shadowRoot.querySelector('.clock-t')).fontSize === '88px', 'the plain clock changed');
+  });
+  await test('swipe: dots: false hides the dots', async () => {
+    await mount('nspanel-swipe-card', {dots: false, cards: []});
+    assert(getComputedStyle(card.shadowRoot.querySelector('.dots')).display === 'none', 'still shown');
+  });
+  await test('every language has every word, and every editor names each field once', () => {
+    Object.keys(I18N).forEach((l) => Object.keys(I18N.en).forEach((k) => {
+      assert(typeof I18N[l][k] === typeof I18N.en[k], `${l}: ${k}`);
+    }));
+    const names = (rows) => rows.flatMap((r) => (r.schema ? names(r.schema) : [r.name]));
+    window.customCards.forEach(({type}) => {
+      const editor = customElements.get(type + '-editor');
+      if (!editor) return;
+      const all = names(new editor()._schema);
+      assert(new Set(all).size === all.length, type + ': ' + all.join());
+    });
+  });
   await test('sensor: tap_action on the card, none silences it', async () => {
     await mount('nspanel-sensor-card', {entity: 'binary_sensor.door', tap_action: {action: 'toggle'}});
     recordFull();
