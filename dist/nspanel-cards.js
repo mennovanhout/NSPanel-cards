@@ -4540,14 +4540,14 @@ class NsPanelClockCard extends NsInfoCard {
   static get requiresEntity() { return false; }
   static get accent() { return '#7cc4ff'; }
   static get defaultOptions() {
-    return { hour_24: true, show_date: true, show_seconds: false, entity: null };
+    return { hour_24: true, show_date: true, show_seconds: false, entity: null, weather_entity: null };
   }
 
   static getStubConfig() { return { height: 200 }; }
 
   /* The optional entity is a line under the clock - a calendar's next event,
      an alarm, whatever the panel should say when nobody is touching it. */
-  _entityIds() { return this._config.entity ? [this._config.entity] : []; }
+  _entityIds() { return [this._config.entity, this._config.weather_entity].filter(Boolean); }
 
   _build() {
     if (this._built || !this._config) return;
@@ -4555,10 +4555,18 @@ class NsPanelClockCard extends NsInfoCard {
     this.shadowRoot.innerHTML = `
       ${this._shell()}
         <div class="content" style="justify-content:center">
-          <div>
-            <div class="clock-t"></div>
-            <div class="clock-d"></div>
-            <div class="sub" style="margin-top:8px"></div>
+          <div class="clock-layout" style="display:flex;align-items:center;width:100%;gap:16px">
+            <div class="clock-main" style="flex:6;min-width:0">
+              <div class="clock-t"></div>
+              <div class="clock-d"></div>
+              <div class="sub" style="margin-top:8px"></div>
+            </div>
+            <div class="clock-weather" style="flex:4;min-width:0;text-align:center;border-left:1px solid var(--ns-border);padding-left:12px" hidden>
+              <ha-icon class="clock-weather-icon" style="--mdc-icon-size:40px"></ha-icon>
+              <div class="clock-weather-temp" style="font-size:32px;font-weight:700;color:var(--ns-text)"></div>
+              <div class="clock-weather-condition" style="font-size:14px;color:var(--ns-muted)"></div>
+              <div class="clock-weather-wind" style="font-size:13px;color:var(--ns-muted)"></div>
+            </div>
           </div>
         </div>
       </div>
@@ -4567,6 +4575,11 @@ class NsPanelClockCard extends NsInfoCard {
     this._elTime = this.shadowRoot.querySelector('.clock-t');
     this._elDate = this.shadowRoot.querySelector('.clock-d');
     this._elSub = this.shadowRoot.querySelector('.sub');
+    this._elWeather = this.shadowRoot.querySelector('.clock-weather');
+    this._elWeatherIcon = this.shadowRoot.querySelector('.clock-weather-icon');
+    this._elWeatherTemp = this.shadowRoot.querySelector('.clock-weather-temp');
+    this._elWeatherCondition = this.shadowRoot.querySelector('.clock-weather-condition');
+    this._elWeatherWind = this.shadowRoot.querySelector('.clock-weather-wind');
     if (this._config.entity) this._bindMoreInfo(this._card);
     this._startTimer();
   }
@@ -4626,6 +4639,28 @@ class NsPanelClockCard extends NsInfoCard {
       : '';
     this._elSub.textContent = line;
     this._elSub.hidden = !line;
+
+    const weather = cfg.weather_entity ? this._state(cfg.weather_entity) : null;
+    this._elWeather.hidden = !cfg.weather_entity;
+    if (cfg.weather_entity) {
+      const a = weather && weather.attributes ? weather.attributes : {};
+      const conditions = {
+        'clear-night': 'mdi:weather-night', cloudy: 'mdi:weather-cloudy',
+        exceptional: 'mdi:weather-cloudy-alert', fog: 'mdi:weather-fog',
+        hail: 'mdi:weather-hail', lightning: 'mdi:weather-lightning',
+        'lightning-rainy': 'mdi:weather-lightning-rainy', partlycloudy: 'mdi:weather-partly-cloudy',
+        pouring: 'mdi:weather-pouring', rainy: 'mdi:weather-rainy',
+        snowy: 'mdi:weather-snowy', 'snowy-rainy': 'mdi:weather-snowy-rainy',
+        sunny: 'mdi:weather-sunny', windy: 'mdi:weather-windy',
+        'windy-variant': 'mdi:weather-windy-variant'
+      };
+      this._elWeatherIcon.setAttribute('icon', conditions[weather && weather.state] || 'mdi:weather-cloudy');
+      const temp = a.temperature;
+      this._elWeatherTemp.textContent = temp == null ? '—' : `${Math.round(Number(temp))}${a.temperature_unit || '°'}`;
+      this._elWeatherCondition.textContent = weather ? this._t(weather.state) : 'Unavailable';
+      this._elWeatherWind.textContent = a.wind_speed == null ? '' :
+        `Wind ${Math.round(Number(a.wind_speed))} ${a.wind_speed_unit || ''}`.trim();
+    }
   }
 }
 
@@ -5792,6 +5827,8 @@ const CALENDAR_SCHEMA = INFO_SCHEMA.concat([
 
 const CLOCK_SCHEMA = [
   { name: 'title', selector: { text: {} } },
+  { name: 'entity', selector: { entity: {} } },
+  { name: 'weather_entity', selector: { entity: { domain: 'weather' } } },
   {
     name: '', type: 'grid', schema: [
       { name: 'icon', selector: { icon: {} } },

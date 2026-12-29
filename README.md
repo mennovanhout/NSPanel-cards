@@ -951,13 +951,26 @@ browser ignores the key and shows the normal card, so one dashboard works in bot
 
 ### Clock
 
+<table>
+<tr>
+<td valign="top">
+
 ```yaml
 type: custom:nspanel-clock-card
 height: 156
 hour_24: true
 show_date: true
 entity: calendar.family
+weather_entity: weather.myhome
 ```
+  
+</td>
+<td>
+  <img src="docs/images/clock.png" alt="Clock with waste calendar & current weather" width="300">
+</td>
+</tr>  
+</table>
+
 
 No entity required. If you give it one, its state — or its `message` attribute, which is what
 a calendar puts the event title in — becomes the line under the date. That is the lower card
