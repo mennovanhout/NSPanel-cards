@@ -87,7 +87,7 @@ doubles as the switch for what it measures.
 ## Language
 
 The cards speak the language of the Home Assistant user looking at them (Profile →
-Language): **English**, **Nederlands** or **Deutsch**. Regional variants count as the base
+Language): **English**, **Nederlands**, **Deutsch** or **Čeština**. Regional variants count as the base
 language (`nl-BE` is Dutch, `de-AT` German); any other language falls back to English. That
 covers everything the cards draw themselves — states, buttons, the long-press sheet, the
 keypad, weather conditions, day and month names, the clock's date — and the default preset

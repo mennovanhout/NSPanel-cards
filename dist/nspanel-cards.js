@@ -149,9 +149,9 @@ function friendly(stateObj, entityId) {
 }
 
 /* ================================================================== *
- * Words - English, Nederlands, Deutsch
+ * Words - English, Nederlands, Deutsch, Čeština
  *
- * Every word a card face, a sheet or the keypad draws, in all three
+ * Every word a card face, a sheet or the keypad draws, in all four
  * languages side by side, so a missing translation shows up in review rather
  * than at the wall. The wording is the Flutter app's (lib/l10n/strings.dart):
  * the two renderers draw the same configs and should say the same thing.
@@ -160,7 +160,7 @@ function friendly(stateObj, entityId) {
  *
  * The language is the Home Assistant user's (hass.locale.language, or the
  * older hass.language), reduced to its base - nl-BE is nl, de_AT is de - and
- * anything that is not one of these three is English. The editor's labels
+ * anything that is not one of these four is English. The editor's labels
  * and anything only a developer reads stay English.
  * ================================================================== */
 
@@ -361,6 +361,69 @@ const I18N = {
     'cond.pouring': 'Starkregen', 'cond.rainy': 'Regen', 'cond.snowy': 'Schnee',
     'cond.snowy-rainy': 'Schneeregen', 'cond.sunny': 'Sonnig', 'cond.windy': 'Windig',
     'cond.windy-variant': 'Windig',
+  },
+  cs: {
+    unavailable: 'Nedostupné', unknown: 'Neznámé', missing: 'Chybí', offline: 'Offline',
+    on: 'Zapnuto', off: 'Vypnuto', turnOn: 'Zapnout', turnOff: 'Vypnout',
+    open: 'Otevřeno', closed: 'Zavřeno', loading: 'Načítání…', ok: 'OK',
+    close: 'Zavřít', increase: 'Zvýšit', decrease: 'Snížit',
+    'state.on': 'Zapnuto', 'state.off': 'Vypnuto', 'state.open': 'Otevřeno',
+    'state.closed': 'Zavřeno', 'state.opening': 'Otevírá se', 'state.closing': 'Zavírá se',
+    'state.unavailable': 'Nedostupné', 'state.unknown': 'Neznámé',
+    'state.home': 'Doma', 'state.not_home': 'Pryč',
+    'state.locked': 'Zamčeno', 'state.unlocked': 'Odemčeno', 'state.locking': 'Zamykání',
+    'state.unlocking': 'Odemykání', 'state.jammed': 'Zaseknuto', 'state.idle': 'Nečinné',
+    'state.playing': 'Přehrává se', 'state.paused': 'Pozastaveno',
+    'state.standby': 'Pohotovost', 'state.buffering': 'Načítání', 'state.cleaning': 'Uklízí',
+    'state.docked': 'V doku', 'state.returning': 'Vrací se', 'state.charging': 'Nabíjení',
+    'state.above_horizon': 'Nad obzorem', 'state.below_horizon': 'Pod obzorem',
+    daysShort: ['ne', 'po', 'út', 'st', 'čt', 'pá', 'so'],
+    daysLong: ['neděle', 'pondělí', 'úterý', 'středa', 'čtvrtek', 'pátek', 'sobota'],
+    // the genitive, as a date says it: 16. listopadu
+    months: ['ledna', 'února', 'března', 'dubna', 'května', 'června', 'července', 'srpna',
+      'září', 'října', 'listopadu', 'prosince'],
+    longDate: (day, date, month) => `${day} ${date}. ${month}`,
+    lightLow: 'Tlumené', lightMid: 'Střední', lightFull: 'Plné',
+    onPct: (pct) => `Zapnuto · ${pct}%`,
+    coverOpening: 'Otevírá se', coverClosing: 'Zavírá se',
+    coverPercentOpen: (pct) => `${pct}% otevřeno`,
+    coverOpen: 'Otevřít', coverStop: 'Zastavit', coverClose: 'Zavřít',
+    coverPresetOpen: 'Otevřeno', coverPresetHalf: 'Napůl', coverPresetShut: 'Zavřeno',
+    'hvac.heat': 'Topení', 'hvac.cool': 'Chlazení', 'hvac.heat_cool': 'Auto',
+    'hvac.auto': 'Auto', 'hvac.dry': 'Odvlhčování', 'hvac.fan_only': 'Ventilátor',
+    'action.heating': 'Topí', 'action.cooling': 'Chladí', 'action.drying': 'Odvlhčuje',
+    'action.fan': 'Větrá', 'action.idle': 'Nečinné', 'action.off': 'Vypnuto',
+    'action.preheating': 'Předehřívá', 'action.defrosting': 'Odmrazuje',
+    climateNow: (temp) => `Nyní ${temp}°`,
+    climateEco: 'Eco', climateDay: 'Den', climateWarm: 'Teplo',
+    mediaNothing: 'Nic nehraje', mediaPaused: 'Pozastaveno', mediaPlaying: 'Přehrává se',
+    mediaPausedLine: (sub) => `Pozastaveno · ${sub}`,
+    mediaPrevious: 'Předchozí', mediaPause: 'Pozastavit', mediaPlay: 'Přehrát',
+    mediaNext: 'Další', mediaStop: 'Zastavit',
+    detected: 'Zjištěno', clear: 'Klid', wet: 'Mokro', dry: 'Sucho', problem: 'Problém',
+    allClear: 'Vše v pořádku',
+    calToday: 'Dnes', calTomorrow: 'Zítra', calAllDay: 'Celý den',
+    calUntil: (time) => `do ${time}`, calNothing: 'Nic v plánu',
+    // in numbers: cut to three letters, June and July are the same
+    shortDate: (day, date, month, monthNumber) => `${day} ${date}. ${monthNumber}.`,
+    tapAgain: 'Klepněte znovu', run: 'Spustit', cameraUnavailable: 'Kamera nedostupná',
+    'mode.home': 'Doma', 'mode.away': 'Pryč', 'mode.night': 'Noc',
+    'mode.custom_bypass': 'Obejití', 'mode.vacation': 'Dovolená',
+    armIn: (mode) => `Zabezpečit: ${mode.toLowerCase()}`,
+    disarm: 'Odbezpečit', disarmed: 'Odbezpečeno',
+    armedHome: 'Zabezpečeno (doma)', armedAway: 'Zabezpečeno (pryč)',
+    armedNight: 'Zabezpečeno (noc)', armedVacation: 'Zabezpečeno (dovolená)',
+    armedBypass: 'Zabezpečeno (obejití)',
+    arming: 'Zabezpečování…', disarming: 'Odbezpečování…', pending: 'Čeká se…',
+    triggered: 'POPLACH',
+    changedBy: (who) => `změna: ${who}`,
+    enterCode: 'Zadejte kód', wrongCode: 'Nesprávný kód',
+    'cond.clear-night': 'Jasno', 'cond.cloudy': 'Zataženo',
+    'cond.exceptional': 'Extrémní počasí', 'cond.fog': 'Mlha', 'cond.hail': 'Kroupy',
+    'cond.lightning': 'Bouřka', 'cond.lightning-rainy': 'Bouřka, déšť',
+    'cond.partlycloudy': 'Polojasno', 'cond.pouring': 'Silný déšť', 'cond.rainy': 'Déšť',
+    'cond.snowy': 'Sníh', 'cond.snowy-rainy': 'Déšť se sněhem', 'cond.sunny': 'Slunečno',
+    'cond.windy': 'Větrno', 'cond.windy-variant': 'Větrno',
   },
 };
 
@@ -4840,7 +4903,7 @@ class NsPanelCalendarCard extends NsInfoCard {
     if (day === startOfDay(today + DAY_MS + 3600000)) return this._t('calTomorrow');
     const d = new Date(day);
     return this._t('shortDate', this._t('daysShort')[d.getDay()], d.getDate(),
-      this._t('months')[d.getMonth()].slice(0, 3));
+      this._t('months')[d.getMonth()].slice(0, 3), d.getMonth() + 1);
   }
 
   _build() {
