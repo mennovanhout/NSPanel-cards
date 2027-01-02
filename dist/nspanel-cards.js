@@ -2180,7 +2180,24 @@ function fmt(n, decimals) {
   const d = decimals === null || decimals === undefined
     ? (Math.abs(n) >= 100 || Math.round(n) === n ? 0 : 1)
     : decimals;
-  return n.toFixed(d);
+  // -0.001 rounds to "-0.00"; nothing is not less than nothing
+  return n.toFixed(d).replace(/^-(0(?:\.0+)?)$/, '$1');
+}
+
+/* severity: [{above: 800, color: '#f87171'}, {below: 0, color: '#4ade80'}, ...].
+   Last match wins, so the list reads top to bottom the way a person would say
+   it. An entry with both is a band. Returns the entry, or null. */
+function severityMatch(list, n) {
+  if (!Array.isArray(list) || n === null || n === undefined) return null;
+  let hit = null;
+  list.forEach((s) => {
+    if (!s) return;
+    const above = typeof s.above === 'number';
+    const below = typeof s.below === 'number';
+    if (!above && !below) return;
+    if ((!above || n > s.above) && (!below || n < s.below)) hit = s;
+  });
+  return hit;
 }
 
 function moreInfo(node, entityId) {
@@ -2413,16 +2430,9 @@ class NsPanelSensorCard extends NsInfoCard {
     return typeof c.min === 'number' && typeof c.max === 'number';
   }
 
-  /* severity: [{above: 800, color: '#f87171'}, ...]. Last match wins, so the
-     list reads top to bottom the way a person would say it. */
   _severityColour(n) {
-    const list = this._config.severity;
-    if (!Array.isArray(list) || n === null) return null;
-    let hit = null;
-    list.forEach((s) => {
-      if (typeof s.above === 'number' && n > s.above) hit = s.color || s.colour || null;
-    });
-    return hit;
+    const hit = severityMatch(this._config.severity, n);
+    return hit ? (hit.color || hit.colour || null) : null;
   }
 
   _build() {
@@ -3644,6 +3654,13 @@ class NsPanelStatusCard extends NsInfoCard {
       if (c === 'problem') return t(on ? 'problem' : 'ok');
       return t(on ? 'on' : 'off');
     }
+    // A reading, for an entity that asks to be shown as one.
+    const n = numeric(s);
+    const asked = (v) => v !== null && v !== undefined;
+    if (n !== null && (asked(item.decimals) || asked(item.unit))) {
+      const unit = asked(item.unit) ? String(item.unit) : unitOf(s);
+      return fmt(n, item.decimals) + (unit ? ` ${unit}` : '');
+    }
     // HA's common ids in words; anything else de-slugged, as it always was
     return stateWord(this._lang, s.state) ||
       s.state.charAt(0).toUpperCase() + s.state.slice(1).replace(/_/g, ' ');
@@ -3675,15 +3692,6 @@ class NsPanelStatusCard extends NsInfoCard {
     this._tiles = this._items.map((item) => {
       const el = document.createElement('button');
       el.className = 'tile';
-      // Colours of its own, to tell a leak from a window left open. They only
-      // show while the tile is a problem: a normal tile stays quiet.
-      if (item.color) {
-        const own = cssColor(item.color);
-        el.style.setProperty('--ns-accent', own);
-        el.style.setProperty('--ns-accent-dim', tintStops(own).weak);
-        el.classList.add('own');
-      }
-      if (item.background) el.style.setProperty('--ns-accent-dim', cssColor(item.background));
       el.innerHTML = '<ha-icon></ha-icon><div class="tt">' +
         '<div class="tn"></div><div class="ts"></div></div>';
       el.addEventListener('click', () => {
@@ -3700,6 +3708,24 @@ class NsPanelStatusCard extends NsInfoCard {
     });
   }
 
+  /* Colours of its own, to tell a leak from a window left open. They only show
+     while the tile is a problem or its severity matches: a normal tile stays
+     quiet. */
+  _colourTile(t, color, background) {
+    const key = `${color || ''}|${background || ''}`;
+    if (t.colours === key) return;
+    t.colours = key;
+    const own = color ? cssColor(color) : null;
+    const dim = background ? cssColor(background) : (own ? tintStops(own).weak : null);
+    const set = (name, value) => {
+      if (value) t.el.style.setProperty(name, value);
+      else t.el.style.removeProperty(name);
+    };
+    set('--ns-accent', own);
+    set('--ns-accent-dim', dim);
+    t.el.classList.toggle('own', !!own);
+  }
+
   _render() {
     if (!this._tiles) return;
     let problems = 0;
@@ -3710,7 +3736,13 @@ class NsPanelStatusCard extends NsInfoCard {
       const hidden = this._config.only_problems && !bad;
       t.el.hidden = hidden;
       if (hidden) return;
-      t.el.classList.toggle('alert', bad);
+      // Severity only colours: it says what a reading means, not that it is
+      // wrong, so it does not count as a problem.
+      const sev = severityMatch(t.item.severity, numeric(s));
+      this._colourTile(t,
+        (sev && (sev.color || sev.colour)) || t.item.color,
+        sev ? sev.background : t.item.background);
+      t.el.classList.toggle('alert', bad || !!sev);
       t.icon.setAttribute('icon',
         t.item.icon || (s && s.attributes.icon) || classIcon(s, t.item.entity));
       t.name.textContent = t.item.name || friendly(s, t.item.entity);
@@ -5480,6 +5512,7 @@ const EDITOR_LABELS = {
   data: 'Service data',
   problem_when: 'Problem when the state is',
   above: 'Above',
+  below: 'Below',
   color: 'Colour (hex)',
   on_text: 'Text while on',
   off_text: 'Text while off',
@@ -5755,7 +5788,8 @@ const SENSOR_SCHEMA = INFO_SCHEMA.concat([
   { name: 'tap_action', selector: { ui_action: { default_action: 'more-info' } } },
   {
     name: 'severity', selector: listOf({
-      above: { required: true, selector: { number: { mode: 'box' } } },
+      above: { selector: { number: { mode: 'box' } } },
+      below: { selector: { number: { mode: 'box' } } },
       color: { required: true, selector: { text: {} } },
     }, 'color', 'above'),
   },
@@ -5785,6 +5819,14 @@ const STATUS_SCHEMA = INFO_SCHEMA.concat([
       problem_when: { selector: { text: { multiple: true } } },
       color: { selector: { text: {} } },
       background: { selector: { text: {} } },
+      unit: { selector: { text: {} } },
+      decimals: { selector: { number: { min: 0, max: 4, step: 1, mode: 'box' } } },
+      severity: { selector: listOf({
+        above: { selector: { number: { mode: 'box' } } },
+        below: { selector: { number: { mode: 'box' } } },
+        color: { selector: { text: {} } },
+        background: { selector: { text: {} } },
+      }, 'color', 'above') },
     }), 'name', 'entity'),
   },
   {

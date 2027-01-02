@@ -148,6 +148,40 @@ async function run() {
     assert(getComputedStyle(door.icon).color !== 'rgb(255, 209, 102)', 'a normal tile was coloured');
     assert(getComputedStyle(door.name).color !== 'rgb(255, 209, 102)', 'a normal name was coloured');
   });
+  await test('a status tile rounds a reading and colours it by its sign', async () => {
+    const power = (state) => ({...STATES, 'sensor.grid': {entity_id:'sensor.grid', state,
+      attributes:{friendly_name:'Grid', unit_of_measurement:'kW'}}});
+    await mount('nspanel-status-card', {entities:[
+      {entity:'sensor.grid', decimals:2, color:'#ffd166', severity:[
+        {below:0, color:'#ffffff', background:'#2e7d32'},
+        {above:0, color:'#ffffff', background:'#c62828'},
+      ]},
+      {entity:'sensor.grid'},
+    ]});
+    const [tile, plain] = card._tiles;
+    const look = async (state) => {
+      card.hass = {states: power(state), callService: () => Promise.resolve()};
+      await wait(30);
+      // the tile's background may be transitioning; the variable is what was set
+      return `${tile.sub.textContent} ${tile.el.style.getPropertyValue('--ns-accent-dim')} ${tile.el.classList.contains('alert')}`;
+    };
+    let got = await look('1.25100004673004');
+    assert(got === '1.25 kW #c62828 true', got);
+    assert(getComputedStyle(tile.sub).color === 'rgb(255, 255, 255)', getComputedStyle(tile.sub).color);
+    assert(plain.sub.textContent === '1.25100004673004', 'a tile that asked for nothing changed');
+    got = await look('-0.5');
+    assert(got === '-0.50 kW #2e7d32 true', got);
+    got = await look('0.0');
+    assert(got === '0.00 kW rgba(255,209,102,.34) false', got);
+    got = await look('unavailable');
+    assert(got.endsWith('rgba(255,209,102,.34) true'), got);
+  });
+  await test('severity takes above, below and a band; the last match wins', () => {
+    const list = [{above:0, color:'a'}, {above:10, color:'b'}, {below:0, color:'c'}, {above:20, below:30, color:'d'}, {color:'e'}];
+    const pick = (n) => { const hit = severityMatch(list, n); return hit && hit.color; };
+    assert([5, 15, -1, 25, 30, 0, null].map(pick).join() === 'a,b,c,d,b,,', [5, 15, -1, 25, 30, 0, null].map(pick).join());
+    assert(fmt(-0.001, 2) === '0.00' && fmt(-0.01, 2) === '-0.01', 'minus zero');
+  });
   await test('the editors carry the new options', () => {
     const flat = (rows, out = []) => { rows.forEach((r) => (r.type === 'grid' ? flat(r.schema, out) : out.push(r))); return out; };
     const media = flat(MEDIA_SCHEMA);
@@ -158,6 +192,7 @@ async function run() {
     assert(BUTTON_SCHEMA.find((r) => r.name === 'buttons').selector.object.fields.feedback_ms, 'button field');
     const status = STATUS_SCHEMA.find((r) => r.name === 'entities').selector.object.fields;
     assert(status.color && status.background, 'status fields');
+    assert(status.decimals && status.unit && status.severity, 'status reading fields');
     assert(flat(SENSOR_SCHEMA).some((r) => r.name === 'tap_action'), 'sensor tap_action');
     assert(SENSORS_SCHEMA.some((r) => r.name === 'tap_action'), 'sensors tap_action');
     assert(SENSORS_SCHEMA.find((r) => r.name === 'entities').selector.object.fields.tap_action,

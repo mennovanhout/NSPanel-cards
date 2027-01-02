@@ -737,7 +737,8 @@ severity:
 </table>
 
 `min` and `max` turn the card into a bar; without both, it is just the number. `severity`
-recolours it — the last matching `above` wins, so the list reads the way you would say it.
+recolours it — the last match wins, so the list reads the way you would say it. An entry takes
+`above`, `below`, or both for a band.
 `secondary` puts a second entity on the line underneath, which is the lower card in the
 picture:
 
@@ -753,7 +754,7 @@ height: 222
 | --- | --- | --- |
 | `min` / `max` | — | both needed for the bar |
 | `bar` | on when `min` and `max` are set | `false` forces it off |
-| `severity` | — | `[{above, color}]`, last match wins |
+| `severity` | — | `[{above, below, color}]`, last match wins |
 | `secondary` | — | an entity for the line underneath |
 | `unit` | the entity's own | `''` to hide it |
 | `decimals` | 1 below 100, 0 above | |
@@ -882,6 +883,29 @@ entities:
     color: "#ffd166"
     background: "#3a3010"
 ```
+
+A number can sit among them too. `decimals` rounds it and adds the entity's own unit (`unit`
+sets another one, `''` hides it), and `severity` colours the tile by its value: the same list
+as on the [sensor card](#sensor), with a `background` as well. This is grid power, green while
+the house exports and red while it imports:
+
+```yaml
+type: custom:nspanel-status-card
+height: 86
+entities:
+  - entity: sensor.grid_power
+    name: Grid
+    decimals: 2
+    severity:
+      - below: 0
+        color: "#ffffff"
+        background: "#2e7d32"
+      - above: 0
+        color: "#ffffff"
+        background: "#c62828"
+```
+
+A `severity` colour is not a problem: it does not make a tile appear under `only_problems`.
 
 With `only_problems: true` the card shows nothing but what is wrong, and an all-clear when
 there is nothing — which makes it the fastest card on the panel to read. `columns` takes 1, 2
